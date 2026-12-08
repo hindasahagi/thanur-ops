@@ -5072,12 +5072,12 @@ compatibility_date = "2026-08-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "tanur-ops-db"
-database_id = "ISI_DENGAN_D1_DATABASE_ID_ANDA"
+database_id = "10a06de0-fb6b-460f-aa0f-d4065facdddc"
 migrations_dir = "migrations"
 
 [[kv_namespaces]]
 binding = "TANUR_KV"
-id = "ISI_DENGAN_KV_NAMESPACE_ID_ANDA"`;
+id = "67ece39bb207460b9892cf7911eb63f4"`;
 
       return `
         <div class="space-y-4 text-xs">
@@ -5207,7 +5207,7 @@ id = "ISI_DENGAN_KV_NAMESPACE_ID_ANDA"`;
     }
 
     function downloadWranglerTomlFile() {
-      const toml = `name = "tanur-ops"\npages_build_output_dir = "dist"\ncompatibility_date = "2026-08-01"\n\n[[d1_databases]]\nbinding = "DB"\ndatabase_name = "tanur-ops-db"\ndatabase_id = "REPLACE_WITH_YOUR_D1_ID"\nmigrations_dir = "migrations"\n\n[[kv_namespaces]]\nbinding = "TANUR_KV"\nid = "REPLACE_WITH_YOUR_KV_ID"\n`;
+      const toml = `name = "tanur-ops"\npages_build_output_dir = "dist"\ncompatibility_date = "2026-08-01"\n\n[[d1_databases]]\nbinding = "DB"\ndatabase_name = "tanur-ops-db"\ndatabase_id = "10a06de0-fb6b-460f-aa0f-d4065facdddc"\nmigrations_dir = "migrations"\n\n[[kv_namespaces]]\nbinding = "TANUR_KV"\nid = "67ece39bb207460b9892cf7911eb63f4"\n`;
       triggerBlobFileDownload(new Blob([toml], { type: 'text/plain' }), 'wrangler.toml');
       showToast('File wrangler.toml (D1 + KV) berhasil diunduh.');
     }

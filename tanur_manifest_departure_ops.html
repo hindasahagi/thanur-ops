@@ -4028,7 +4028,7 @@ compatibility_date = "2026-08-01"
 
 [[kv_namespaces]]
 binding = "TANUR_KV"
-id = "ISI_DENGAN_KV_NAMESPACE_ID_ANDA"`;
+id = "67ece39bb207460b9892cf7911eb63f4"`;
 
       return `
         <div class="space-y-4 text-xs">
@@ -4158,7 +4158,7 @@ id = "ISI_DENGAN_KV_NAMESPACE_ID_ANDA"`;
     }
 
     function downloadWranglerTomlFile() {
-      const toml = `name = "tanur-ops"\npages_build_output_dir = "."\ncompatibility_date = "2026-08-01"\n\n[[kv_namespaces]]\nbinding = "TANUR_KV"\nid = "REPLACE_WITH_YOUR_KV_ID"\n`;
+      const toml = `name = "tanur-ops"\npages_build_output_dir = "."\ncompatibility_date = "2026-08-01"\n\n[[kv_namespaces]]\nbinding = "TANUR_KV"\nid = "67ece39bb207460b9892cf7911eb63f4"\n`;
       triggerBlobFileDownload(new Blob([toml], { type: 'text/plain' }), 'wrangler.toml');
       showToast('File wrangler.toml (project: tanur-ops) berhasil diunduh.');
     }
