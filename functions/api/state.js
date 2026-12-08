@@ -1,32 +1,91 @@
-import {InputError, MAX_BYTES, readState, writeState} from '../../lib/database.js';
-const reply=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
-function workspace(request) {
-  const room=new URL(request.url).searchParams.get('room')||'tanur-pusat-2026';
-  if(!/^[a-zA-Z0-9_-]{1,100}$/.test(room)) throw new InputError('Kode travel tidak valid.');
-  return room;
+const CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization'
+};
+
+function isAuthorized(request, env) {
+  if (!env.API_SECRET_TOKEN) return true;
+  const auth = request.headers.get('Authorization') || '';
+  return auth === 'Bearer ' + env.API_SECRET_TOKEN;
 }
-async function handle(context,write=false) {
-  try {
-    const {request,env}=context, room=workspace(request);
-    if(env.D1_READY === 'false') return reply({error:'Migrasi database sedang berlangsung. Draf lokal tetap tersimpan; coba lagi sebentar.'},503);
-    if(!env.DB) return reply({error:'Binding database DB belum terpasang.'},503);
-    if(!write) return reply(await readState(env.DB,room));
-    const origin=request.headers.get('Origin');
-    if(origin && origin!==new URL(request.url).origin) throw new InputError('Asal permintaan tidak diizinkan.',403);
-    if(!request.headers.get('Content-Type')?.includes('application/json')) throw new InputError('Gunakan application/json.',415);
-    if(Number(request.headers.get('Content-Length'))>MAX_BYTES+1000) throw new InputError('Data melebihi batas 1,8 MB.',413);
-    // Read at most the allowed bytes, including when a caller omits Content-Length.
-    const reader=request.body?.getReader();let bytes=0,parts=[];
-    if(!reader) throw new InputError('Body wajib diisi.');
-    while(true) {const {done,value}=await reader.read();if(done)break;bytes+=value.byteLength;if(bytes>MAX_BYTES+1000){await reader.cancel();throw new InputError('Data melebihi batas 1,8 MB.',413);}parts.push(value);}
-    const raw=new Uint8Array(bytes);let offset=0;for(const part of parts){raw.set(part,offset);offset+=part.byteLength;}
-    let body;try{body=JSON.parse(new TextDecoder().decode(raw));}catch{throw new InputError('JSON tidak valid.');}
-    return reply(await writeState(env.DB,room,body.state,body.baseRevision));
-  } catch(error) {
-    if(error instanceof InputError) return reply({error:error.message},error.status);
-    console.error('D1 state error:',error.message);
-    return reply({error:'Database gagal memproses data. Draf lokal tetap tersedia; coba lagi.'},503);
+
+export async function onRequestOptions() {
+  return new Response(null, { status: 204, headers: CORS_HEADERS });
+}
+
+export async function onRequestGet({ request, env }) {
+  if (!isAuthorized(request, env)) {
+    return new Response(JSON.stringify({ error: 'Unauthorized: Bearer Token tidak valid' }), {
+      status: 401,
+      headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' }
+    });
   }
+  const url = new URL(request.url);
+  const room = url.searchParams.get('room') || 'tanur-pusat-2026';
+
+  // Prioritas 1: Cloudflare D1 Database (env.DB) jika terpasang
+  if (env.DB) {
+    try {
+      await env.DB.prepare('CREATE TABLE IF NOT EXISTS app_state_rooms (room_id TEXT PRIMARY KEY, payload TEXT NOT NULL, revision INTEGER DEFAULT 1, updated_at INTEGER)').run();
+      const row = await env.DB.prepare('SELECT payload FROM app_state_rooms WHERE room_id = ?').bind(room).first();
+      if (row && row.payload) {
+        return new Response(row.payload, { headers: { ...CORS_HEADERS, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+      }
+    } catch (e) {}
+  }
+
+  // Prioritas 2: Cloudflare KV Fallback (env.TANUR_KV)
+  if (env.TANUR_KV) {
+    const data = await env.TANUR_KV.get('state:' + room);
+    return new Response(data || JSON.stringify({ state: null }), {
+      headers: { ...CORS_HEADERS, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }
+    });
+  }
+
+  return new Response(JSON.stringify({ error: 'Binding DB (D1) maupun TANUR_KV belum dipasang' }), {
+    status: 500,
+    headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' }
+  });
 }
-export const onRequestGet=context=>handle(context);
-export const onRequestPost=context=>handle(context,true);
+
+export async function onRequestPost({ request, env }) {
+  if (!isAuthorized(request, env)) {
+    return new Response(JSON.stringify({ error: 'Unauthorized: Bearer Token tidak valid' }), {
+      status: 401,
+      headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' }
+    });
+  }
+  const url = new URL(request.url);
+  const room = url.searchParams.get('room') || 'tanur-pusat-2026';
+  const incomingRaw = await request.text();
+  const incoming = JSON.parse(incomingRaw);
+
+  if (env.DB) {
+    await env.DB.prepare('CREATE TABLE IF NOT EXISTS app_state_rooms (room_id TEXT PRIMARY KEY, payload TEXT NOT NULL, revision INTEGER DEFAULT 1, updated_at INTEGER)').run();
+    const existing = await env.DB.prepare('SELECT revision FROM app_state_rooms WHERE room_id = ?').bind(room).first();
+    if (existing && (existing.revision || 0) > (incoming.revision || 0)) {
+      return new Response(JSON.stringify({ error: 'Conflict: Server D1 memiliki revisi lebih baru', serverRevision: existing.revision }), {
+        status: 409,
+        headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' }
+      });
+    }
+    await env.DB.prepare('INSERT INTO app_state_rooms (room_id, payload, revision, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(room_id) DO UPDATE SET payload=excluded.payload, revision=excluded.revision, updated_at=excluded.updated_at')
+      .bind(room, incomingRaw, incoming.revision || 1, Date.now()).run();
+  }
+
+  if (env.TANUR_KV) {
+    await env.TANUR_KV.put('state:' + room, incomingRaw);
+  }
+
+  if (!env.DB && !env.TANUR_KV) {
+    return new Response(JSON.stringify({ error: 'Binding DB (D1) maupun TANUR_KV belum dipasang' }), {
+      status: 500,
+      headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' }
+    });
+  }
+
+  return new Response(JSON.stringify({ ok: true, storage: env.DB ? 'D1+KV' : 'KV', revision: incoming.revision, savedAt: Date.now() }), {
+    headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' }
+  });
+}
