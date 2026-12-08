@@ -1,7 +1,7 @@
-name = "tanur-manifest-ops"
-pages_build_output_dir = "."
+name = "tanur-ops"
+pages_build_output_dir = "dist"
 compatibility_date = "2026-08-01"
 
 [[kv_namespaces]]
 binding = "TANUR_KV"
-id = "REPLACE_WITH_YOUR_KV_ID"
+id = "67ece39bb207460b9892cf7911eb63f4"
