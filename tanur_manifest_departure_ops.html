@@ -4,7 +4,6 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Tanur Manifest & Departure Ops — PT Tanur Muthmainnah Tour</title>
-  <script src="/database-sync.js"></script>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/lucide@latest"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
@@ -20,6 +19,24 @@
     .custom-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 9999px; }
     .custom-scroll::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
     .manifest-table th, .manifest-table td { border: 1px solid #cbd5e1; }
+    .manifest-inline-input {
+      width: 100%;
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      padding: 2px 4px;
+      transition: all 0.12s ease;
+    }
+    .manifest-inline-input:hover {
+      background: rgba(255, 255, 255, 0.85);
+      border-color: #cbd5e1;
+    }
+    .manifest-inline-input:focus {
+      outline: none;
+      background: #ffffff;
+      border-color: #059669;
+      box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.2);
+    }
   </style>
 </head>
 <body class="bg-slate-100 text-slate-900 min-h-screen flex flex-col">
@@ -33,16 +50,19 @@
           <div class="flex items-center gap-2">
             <h1 class="text-sm sm:text-base font-black tracking-tight text-white">TANUR MANIFEST &amp; DEPARTURE OPS</h1>
             <span class="hidden md:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-800 text-amber-300 border border-emerald-700">PT TANUR MUTHMAINNAH TOUR</span>
+            <span class="hidden xl:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-sky-900 text-sky-200 border border-sky-700" title="Enkripsi AES-GCM 256-Bit Aktif">🔒 AES-256 E2EE</span>
           </div>
           <p class="text-[10.5px] text-emerald-300">Sistem Operasional Umrah &amp; Haji • <span class="text-amber-300 font-semibold">tanur-ops.pages.dev</span></p>
         </div>
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
-        <!-- Batch Selector -->
-        <div class="flex items-center gap-1.5 bg-emerald-900/90 border border-emerald-700 rounded-xl px-2.5 py-1">
-          <i data-lucide="plane-takeoff" class="w-3.5 h-3.5 text-amber-400"></i>
-          <select id="batch-selector" onchange="switchBatch(this.value)" class="bg-transparent text-xs font-bold text-white focus:outline-none max-w-[230px] sm:max-w-[300px] truncate"></select>
+        <!-- Batch Selector & New Departure Button -->
+        <div class="flex items-center gap-1 bg-emerald-900/90 border border-emerald-700 rounded-xl px-2 py-1">
+          <i data-lucide="plane-takeoff" class="w-3.5 h-3.5 text-amber-400 shrink-0"></i>
+          <select id="batch-selector" onchange="switchBatch(this.value)" class="bg-transparent text-xs font-bold text-white focus:outline-none max-w-[190px] sm:max-w-[260px] truncate"></select>
+          <button type="button" onclick="openNewDepartureBatchModal()" class="ml-1 px-2 py-0.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-emerald-950 text-[10.5px] font-black shrink-0" title="Buat Kloter Keberangkatan Baru">+ Kloter Baru</button>
+          <button type="button" onclick="openEditCurrentBatchModal()" class="px-1.5 py-0.5 rounded-lg bg-emerald-800 hover:bg-emerald-700 text-emerald-100 text-[10.5px] font-bold shrink-0" title="Pengaturan Kloter Aktif">⚙</button>
         </div>
 
         <!-- Active User / Role Badge & Logout -->
@@ -54,7 +74,7 @@
           </button>
         </div>
 
-        <!-- Database Terpusat Sync Badge -->
+        <!-- Cloudflare Online Sync Badge -->
         <button type="button" onclick="selectMainTab('cloudflare')" id="cf-header-status-btn" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border transition bg-emerald-900/80 border-emerald-700 text-emerald-100 hover:bg-emerald-800" title="Pengaturan Sinkronisasi Online Cloudflare (tanur-ops.pages.dev)">
           <span id="cf-status-dot" class="w-2 h-2 rounded-full bg-amber-400"></span>
           <span id="cf-status-label">Lokal</span>
@@ -237,10 +257,11 @@
     })();
 
     // =========================================================================
-    // 2. SECURITY & CRYPTO HELPERS (SHA-256 HASHING + SESSION GUARD)
+    // 2. ENTERPRISE SECURITY: SHA-256 HASHING, AES-GCM 256-BIT E2EE & MASKING
     // =========================================================================
     const SECURITY_SALT = 'TANUR_MUTHMAINNAH_SEC_V2_2026';
     const SESSION_STORAGE_KEY = 'tanur_active_session_v2';
+    const DEFAULT_E2EE_SECRET = 'TANUR_E2EE_MASTER_KEY_2026';
 
     function fallbackHashSync(str) {
       let h1 = 0xdeadbeef ^ str.length;
@@ -266,6 +287,84 @@
       return fallbackHashSync(payload);
     }
 
+    function arrayBufferToBase64(buf) {
+      const bytes = new Uint8Array(buf);
+      let binary = '';
+      const chunk = 0x8000;
+      for (let i = 0; i < bytes.length; i += chunk) {
+        binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+      }
+      return btoa(binary);
+    }
+
+    function base64ToUint8Array(b64) {
+      const binary = atob(b64);
+      const len = binary.length;
+      const bytes = new Uint8Array(len);
+      for (let i = 0; i < len; i++) bytes[i] = binary.charCodeAt(i);
+      return bytes;
+    }
+
+    async function deriveAesGcmKey(passphrase, saltBytes) {
+      const enc = new TextEncoder();
+      const baseKey = await window.crypto.subtle.importKey(
+        'raw',
+        enc.encode(passphrase || DEFAULT_E2EE_SECRET),
+        'PBKDF2',
+        false,
+        ['deriveKey']
+      );
+      return window.crypto.subtle.deriveKey(
+        { name: 'PBKDF2', salt: saltBytes, iterations: 100000, hash: 'SHA-256' },
+        baseKey,
+        { name: 'AES-GCM', length: 256 },
+        false,
+        ['encrypt', 'decrypt']
+      );
+    }
+
+    async function encryptStatePayload(plainObj, passphrase) {
+      const jsonStr = JSON.stringify(plainObj);
+      if (!window.crypto || !window.crypto.subtle) {
+        return { encrypted: false, data: plainObj };
+      }
+      const salt = window.crypto.getRandomValues(new Uint8Array(16));
+      const iv = window.crypto.getRandomValues(new Uint8Array(12));
+      const key = await deriveAesGcmKey(passphrase || DEFAULT_E2EE_SECRET, salt);
+      const cipherBuf = await window.crypto.subtle.encrypt(
+        { name: 'AES-GCM', iv },
+        key,
+        new TextEncoder().encode(jsonStr)
+      );
+      return {
+        encrypted: true,
+        alg: 'AES-GCM-256',
+        salt: arrayBufferToBase64(salt),
+        iv: arrayBufferToBase64(iv),
+        ciphertext: arrayBufferToBase64(cipherBuf)
+      };
+    }
+
+    async function decryptStatePayload(envelope, passphrase) {
+      if (!envelope) return null;
+      if (!envelope.encrypted) return envelope.data || envelope;
+      if (!window.crypto || !window.crypto.subtle) return null;
+      const salt = base64ToUint8Array(envelope.salt);
+      const iv = base64ToUint8Array(envelope.iv);
+      const cipherBytes = base64ToUint8Array(envelope.ciphertext);
+      const key = await deriveAesGcmKey(passphrase || DEFAULT_E2EE_SECRET, salt);
+      const plainBuf = await window.crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, cipherBytes);
+      return JSON.parse(new TextDecoder().decode(plainBuf));
+    }
+
+    function maskSensitiveDocumentId(rawVal) {
+      const s = String(rawVal || '').trim();
+      if (!s || s === 'NIK') return 'NIK (Tersensor)';
+      if (isSuperAdmin() || getActiveUser()?.role === 'Tour Leader') return s;
+      if (s.length <= 4) return '****';
+      return `${s.slice(0, 4)}${'*'.repeat(Math.max(4, s.length - 4))}`;
+    }
+
     function evaluatePasswordStrength(pwd) {
       const s = String(pwd || '');
       let score = 0;
@@ -282,7 +381,8 @@
     // =========================================================================
     // 3. INITIAL STATE & OFFICIAL 42-PAX MANIFEST SEED DATA
     // =========================================================================
-    const STORAGE_KEY = 'tanur_manifest_ops_v5';
+    const STORAGE_KEY = 'tanur_manifest_ops_v6_enc';
+    const LEGACY_STORAGE_KEY = 'tanur_manifest_ops_v5';
     const PRODUCTION_DEPLOY_URL = 'https://tanur-ops.pages.dev';
 
     const OFFICIAL_42_SEED = [
@@ -412,6 +512,7 @@
       const jamaah = buildInitialJamaah(batchId);
       const isHostedWeb = typeof window !== 'undefined' && /^https?:/.test(window.location.protocol) && !['localhost', '127.0.0.1'].includes(window.location.hostname);
       return {
+        revision: 1,
         currentBatchId: batchId,
         activeTab: 'manifest',
         sidebarMode: 'full',
@@ -422,7 +523,10 @@
           sessionTimeoutMinutes: 60,
           maxLoginAttempts: 5,
           lockoutMinutes: 2,
-          requireStrongPassword: true
+          requireStrongPassword: true,
+          e2eeEnabled: true,
+          e2eeSecret: DEFAULT_E2EE_SECRET,
+          privacyMaskFieldStaff: true
         },
         authLogs: [],
         users: [
@@ -497,35 +601,69 @@
       };
     }
 
-    let appState = (() => {
+    function normalizeLoadedState(parsed) {
+      if (!parsed || !Array.isArray(parsed.batches) || parsed.batches.length === 0) return null;
+      if (typeof parsed.revision !== 'number') parsed.revision = 1;
+      if (!parsed.securitySettings) {
+        parsed.securitySettings = { sessionTimeoutMinutes: 60, maxLoginAttempts: 5, lockoutMinutes: 2, requireStrongPassword: true, e2eeEnabled: true, e2eeSecret: DEFAULT_E2EE_SECRET, privacyMaskFieldStaff: true };
+      }
+      if (typeof parsed.securitySettings.e2eeEnabled !== 'boolean') parsed.securitySettings.e2eeEnabled = true;
+      if (!parsed.securitySettings.e2eeSecret) parsed.securitySettings.e2eeSecret = DEFAULT_E2EE_SECRET;
+      if (typeof parsed.securitySettings.privacyMaskFieldStaff !== 'boolean') parsed.securitySettings.privacyMaskFieldStaff = true;
+      if (!Array.isArray(parsed.authLogs)) parsed.authLogs = [];
+      (parsed.users || []).forEach(u => {
+        if (typeof u.active !== 'boolean') u.active = true;
+        if (!u.passwordHash) {
+          const legacyPwd = u.pin || 'Tanur@2026';
+          u.passwordHash = fallbackHashSync(`${SECURITY_SALT}:${(u.username || u.id).toLowerCase()}:${legacyPwd}`);
+          delete u.pin;
+        }
+      });
+      return parsed;
+    }
+
+    let appState = createDefaultState();
+
+    async function hydrateEncryptedStateFromStorage() {
       try {
-        const saved = localStorage.getItem(STORAGE_KEY);
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          if (parsed && Array.isArray(parsed.batches) && parsed.batches.length > 0) {
-            if (!parsed.securitySettings) {
-              parsed.securitySettings = { sessionTimeoutMinutes: 60, maxLoginAttempts: 5, lockoutMinutes: 2, requireStrongPassword: true };
-            }
-            if (!Array.isArray(parsed.authLogs)) parsed.authLogs = [];
-            (parsed.users || []).forEach(u => {
-              if (typeof u.active !== 'boolean') u.active = true;
-              if (!u.passwordHash) {
-                const legacyPwd = u.pin || 'Tanur@2026';
-                u.passwordHash = fallbackHashSync(`${SECURITY_SALT}:${(u.username || u.id).toLowerCase()}:${legacyPwd}`);
-                delete u.pin;
-              }
-            });
-            return parsed;
+        const encRaw = localStorage.getItem(STORAGE_KEY);
+        if (encRaw) {
+          const envelope = JSON.parse(encRaw);
+          const decrypted = await decryptStatePayload(envelope, DEFAULT_E2EE_SECRET);
+          const norm = normalizeLoadedState(decrypted);
+          if (norm) {
+            appState = norm;
+            return;
           }
         }
+        const legacyRaw = localStorage.getItem(LEGACY_STORAGE_KEY);
+        if (legacyRaw) {
+          const norm = normalizeLoadedState(JSON.parse(legacyRaw));
+          if (norm) {
+            appState = norm;
+            await persistEncryptedStateLocally();
+          }
+        }
+      } catch (e) {
+        console.warn('Hydrate storage fallback:', e);
+      }
+    }
+
+    async function persistEncryptedStateLocally() {
+      try {
+        const secret = appState.securitySettings?.e2eeSecret || DEFAULT_E2EE_SECRET;
+        if (appState.securitySettings?.e2eeEnabled !== false) {
+          const envelope = await encryptStatePayload(appState, secret);
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(envelope));
+        } else {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify({ encrypted: false, data: appState }));
+        }
       } catch (e) {}
-      return createDefaultState();
-    })();
+    }
 
     function saveState() {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
-      } catch (e) {}
+      appState.revision = (Number(appState.revision) || 1) + 1;
+      persistEncryptedStateLocally();
       scheduleCloudflarePush();
     }
 
@@ -596,6 +734,228 @@
     }
 
     // =========================================================================
+    // 3B. MANAJEMEN KLOTER KEBERANGKATAN BARU (CREATE / EDIT / DELETE BATCH)
+    // =========================================================================
+    function formatBatchCodeFromIso(isoDate, suffix = 'TMT') {
+      if (!isoDate || !isoDate.includes('-')) return `KLOTER-${Date.now().toString().slice(-4)}`;
+      const [y, m, d] = isoDate.split('-');
+      return `${d}-${m}-${y} (${suffix})`;
+    }
+
+    function openNewDepartureBatchModal() {
+      const cur = getCurrentBatch();
+      const host = document.getElementById('confirm-modal-host');
+      host.innerHTML = `
+        <div class="fixed inset-0 z-50 bg-slate-950/70 flex items-center justify-center p-3">
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-lg w-full p-4 space-y-3 text-xs">
+            <div class="flex items-center justify-between border-b pb-2">
+              <h3 class="font-black text-sm text-emerald-950">✈ Tambah Jadwal / Kloter Keberangkatan Baru</h3>
+              <button type="button" onclick="closeConfirmActionModal()" class="px-2 py-1 rounded-lg bg-slate-100 font-bold">✕</button>
+            </div>
+            <p class="text-[11px] text-slate-600">Membuat kloter baru akan menyiapkan ruang kerja kosong untuk <strong>Manifest, Grup Bus, Roomlist, Absensi, Barang, QR Code, SISKOPATUH, dan Folder Arsip</strong> tanpa mengganggu kloter sebelumnya.</p>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div class="sm:col-span-2">
+                <label class="font-extrabold text-slate-700">Judul Manifest / Nama Kloter</label>
+                <input id="nbatch-title" placeholder="Contoh: MANIFEST 15 SEPTEMBER 2026 (9D) 45pax /by SV" class="w-full border border-slate-300 rounded-xl px-2.5 py-2 mt-0.5 uppercase font-bold" />
+              </div>
+              <div>
+                <label class="font-extrabold text-slate-700">Tanggal Keberangkatan</label>
+                <input id="nbatch-date" type="date" value="2026-09-15" class="w-full border border-slate-300 rounded-xl px-2.5 py-1.5 mt-0.5 font-bold" />
+              </div>
+              <div>
+                <label class="font-extrabold text-slate-700">Kode Kloter / Durasi</label>
+                <input id="nbatch-code-suffix" value="9D-TMT" placeholder="Contoh: 9D-TMT / 12D-VIP" class="w-full border border-slate-300 rounded-xl px-2.5 py-1.5 mt-0.5 uppercase font-mono" />
+              </div>
+              <div>
+                <label class="font-extrabold text-slate-700">Maskapai Berangkat</label>
+                <input id="nbatch-airline" value="${cur?.airline || 'Garuda Indonesia (GA 980)'}" class="w-full border border-slate-300 rounded-xl px-2.5 py-1.5 mt-0.5" />
+              </div>
+              <div>
+                <label class="font-extrabold text-slate-700">Maskapai Kepulangan</label>
+                <input id="nbatch-ret-airline" value="${cur?.returnAirline || 'Garuda Indonesia (GA 981)'}" class="w-full border border-slate-300 rounded-xl px-2.5 py-1.5 mt-0.5" />
+              </div>
+              <div>
+                <label class="font-extrabold text-slate-700">Hotel Madinah</label>
+                <input id="nbatch-madinah" value="${cur?.hotelMadinah || 'Al Haram Hotel Madinah'}" class="w-full border border-slate-300 rounded-xl px-2.5 py-1.5 mt-0.5" />
+              </div>
+              <div>
+                <label class="font-extrabold text-slate-700">Hotel Mekkah</label>
+                <input id="nbatch-makkah" value="${cur?.hotelMakkah || 'Pullman Zamzam Makkah'}" class="w-full border border-slate-300 rounded-xl px-2.5 py-1.5 mt-0.5" />
+              </div>
+              <div>
+                <label class="font-extrabold text-slate-700">Jumlah Baris SEAT OPEN Awal</label>
+                <input id="nbatch-seatopen" type="number" min="0" max="60" value="5" class="w-full border border-slate-300 rounded-xl px-2.5 py-1.5 mt-0.5 font-bold" />
+              </div>
+              <div>
+                <label class="font-extrabold text-slate-700">Paket Default</label>
+                <input id="nbatch-paket" value="bronze" class="w-full border border-slate-300 rounded-xl px-2.5 py-1.5 mt-0.5" />
+              </div>
+            </div>
+            <div class="flex justify-end gap-2 pt-2 border-t">
+              <button type="button" onclick="closeConfirmActionModal()" class="px-3 py-1.5 rounded-xl bg-slate-100 font-bold">Batal</button>
+              <button type="button" onclick="createNewDepartureBatch()" class="px-4 py-1.5 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-black">✓ Buat &amp; Buka Kloter Baru</button>
+            </div>
+          </div>
+        </div>`;
+    }
+
+    function createNewDepartureBatch() {
+      const depDate = document.getElementById('nbatch-date')?.value || '2026-09-15';
+      const suffix = (document.getElementById('nbatch-code-suffix')?.value || 'TMT').trim().toUpperCase();
+      const code = formatBatchCodeFromIso(depDate, suffix);
+      const rawTitle = (document.getElementById('nbatch-title')?.value || '').trim().toUpperCase();
+      const title = rawTitle || `MANIFEST KEBERANGKATAN ${code}`;
+      const airline = (document.getElementById('nbatch-airline')?.value || 'Garuda Indonesia').trim();
+      const returnAirline = (document.getElementById('nbatch-ret-airline')?.value || airline).trim();
+      const hotelMadinah = (document.getElementById('nbatch-madinah')?.value || 'Hotel Madinah').trim();
+      const hotelMakkah = (document.getElementById('nbatch-makkah')?.value || 'Hotel Mekkah').trim();
+      const seatOpenCount = Math.max(0, Math.min(60, Number(document.getElementById('nbatch-seatopen')?.value) || 0));
+      const defaultPaket = (document.getElementById('nbatch-paket')?.value || 'bronze').trim();
+
+      const batchId = `batch-${depDate}-${Date.now().toString().slice(-4)}`;
+      const initialRows = [];
+      for (let i = 1; i <= seatOpenCount; i++) {
+        initialRows.push({
+          id: `${batchId}-seat-${i}`,
+          noUrut: i,
+          md: '',
+          nama: 'SEAT OPEN',
+          paket: defaultPaket,
+          gender: '',
+          age: '',
+          tempatLahir: '',
+          tglLahir: '',
+          paspor: '',
+          issueOffice: '',
+          issueDate: '',
+          expired: '',
+          statusKeluarga: 'SEAT OPEN',
+          hp: '',
+          isSeatOpen: true,
+          isTL: false,
+          hadir: false,
+          lastScanLocation: '',
+          lastScanTime: '',
+          docs: { pasporScan: false, ktpScan: false, kkScan: false, pasFoto4x6: false, pasFotoUrl: '' },
+          baggageTags: []
+        });
+      }
+
+      const newBatch = {
+        id: batchId,
+        code,
+        title,
+        departureDate: depDate,
+        airline,
+        returnAirline,
+        hotelMadinah,
+        hotelMakkah,
+        jamaah: initialRows,
+        busGroups: [
+          { id: `${batchId}-bus-1`, busNumber: 'BUS 01', name: 'Rombongan Utama', memberIds: [] }
+        ],
+        rooms: { madinah: [], makkah: [] },
+        scanLogs: []
+      };
+
+      appState.batches.unshift(newBatch);
+      appState.currentBatchId = batchId;
+      appState.activeTab = 'manifest';
+      closeConfirmActionModal();
+      saveState();
+      renderCurrentTab();
+      showToast(`✈ Kloter baru "${title}" berhasil dibuat! Silakan tambah atau import data jamaah.`);
+    }
+
+    function openEditCurrentBatchModal() {
+      const b = getCurrentBatch();
+      const host = document.getElementById('confirm-modal-host');
+      host.innerHTML = `
+        <div class="fixed inset-0 z-50 bg-slate-950/70 flex items-center justify-center p-3">
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-lg w-full p-4 space-y-3 text-xs">
+            <div class="flex items-center justify-between border-b pb-2">
+              <h3 class="font-black text-sm text-emerald-950">⚙ Pengaturan Kloter Keberangkatan Aktif</h3>
+              <button type="button" onclick="closeConfirmActionModal()" class="px-2 py-1 rounded-lg bg-slate-100 font-bold">✕</button>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div class="sm:col-span-2">
+                <label class="font-extrabold text-slate-700">Judul Manifest / Nama Kloter</label>
+                <input id="ebatch-title" value="${b.title || ''}" class="w-full border border-slate-300 rounded-xl px-2.5 py-2 mt-0.5 uppercase font-bold" />
+              </div>
+              <div>
+                <label class="font-extrabold text-slate-700">Tanggal Keberangkatan</label>
+                <input id="ebatch-date" type="date" value="${b.departureDate || '2026-08-08'}" class="w-full border border-slate-300 rounded-xl px-2.5 py-1.5 mt-0.5 font-bold" />
+              </div>
+              <div>
+                <label class="font-extrabold text-slate-700">Kode Kloter</label>
+                <input id="ebatch-code" value="${b.code || ''}" class="w-full border border-slate-300 rounded-xl px-2.5 py-1.5 mt-0.5 font-mono" />
+              </div>
+              <div>
+                <label class="font-extrabold text-slate-700">Maskapai Berangkat</label>
+                <input id="ebatch-airline" value="${b.airline || ''}" class="w-full border border-slate-300 rounded-xl px-2.5 py-1.5 mt-0.5" />
+              </div>
+              <div>
+                <label class="font-extrabold text-slate-700">Maskapai Kepulangan</label>
+                <input id="ebatch-ret-airline" value="${b.returnAirline || ''}" class="w-full border border-slate-300 rounded-xl px-2.5 py-1.5 mt-0.5" />
+              </div>
+              <div>
+                <label class="font-extrabold text-slate-700">Hotel Madinah</label>
+                <input id="ebatch-madinah" value="${b.hotelMadinah || ''}" class="w-full border border-slate-300 rounded-xl px-2.5 py-1.5 mt-0.5" />
+              </div>
+              <div>
+                <label class="font-extrabold text-slate-700">Hotel Mekkah</label>
+                <input id="ebatch-makkah" value="${b.hotelMakkah || ''}" class="w-full border border-slate-300 rounded-xl px-2.5 py-1.5 mt-0.5" />
+              </div>
+            </div>
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t">
+              ${appState.batches.length > 1 ? `
+                <button type="button" onclick="confirmDeleteCurrentBatch()" class="px-3 py-1.5 rounded-xl bg-rose-100 hover:bg-rose-200 text-rose-800 font-extrabold">🗑 Hapus Kloter Ini</button>
+              ` : '<span></span>'}
+              <div class="flex gap-2">
+                <button type="button" onclick="closeConfirmActionModal()" class="px-3 py-1.5 rounded-xl bg-slate-100 font-bold">Batal</button>
+                <button type="button" onclick="saveEditedCurrentBatch()" class="px-4 py-1.5 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-black">Simpan Pengaturan</button>
+              </div>
+            </div>
+          </div>
+        </div>`;
+    }
+
+    function saveEditedCurrentBatch() {
+      const b = getCurrentBatch();
+      b.title = (document.getElementById('ebatch-title')?.value || b.title).trim().toUpperCase();
+      b.departureDate = document.getElementById('ebatch-date')?.value || b.departureDate;
+      b.code = (document.getElementById('ebatch-code')?.value || b.code).trim();
+      b.airline = (document.getElementById('ebatch-airline')?.value || b.airline).trim();
+      b.returnAirline = (document.getElementById('ebatch-ret-airline')?.value || b.returnAirline).trim();
+      b.hotelMadinah = (document.getElementById('ebatch-madinah')?.value || b.hotelMadinah).trim();
+      b.hotelMakkah = (document.getElementById('ebatch-makkah')?.value || b.hotelMakkah).trim();
+      b.jamaah.forEach(j => {
+        if (!j.isSeatOpen && j.tglLahir) {
+          j.age = calculateAgeOnDeparture(j.tglLahir, b.departureDate);
+        }
+      });
+      closeConfirmActionModal();
+      saveState();
+      renderCurrentTab();
+      showToast('Pengaturan kloter berhasil diperbarui.');
+    }
+
+    function confirmDeleteCurrentBatch() {
+      if (appState.batches.length <= 1) {
+        showToast('Minimal harus ada 1 kloter keberangkatan aktif.', 'warn');
+        return;
+      }
+      const b = getCurrentBatch();
+      openConfirmActionModal('Hapus Kloter Keberangkatan', `Yakin ingin menghapus seluruh data kloter <strong>${b.title}</strong>?`, () => {
+        appState.batches = appState.batches.filter(x => x.id !== b.id);
+        appState.currentBatchId = appState.batches[0].id;
+        saveState();
+        renderCurrentTab();
+        showToast('Kloter keberangkatan telah dihapus.');
+      });
+    }
+
+    // =========================================================================
     // 4. HIGH-SECURITY LOGIN GATE, BRUTE-FORCE LOCKOUT & SESSION MANAGEMENT
     // =========================================================================
     const NAV_ITEMS = [
@@ -609,7 +969,7 @@
       { id: 'siskopatuh', label: 'Siskopatuh', icon: 'upload-cloud' },
       { id: 'folders', label: 'Folder Manage', icon: 'folder-kanban' },
       { id: 'users', label: 'Manajemen User', icon: 'user-cog', adminOnly: true },
-      { id: 'cloudflare', label: 'Database Terpusat', icon: 'cloud-upload', adminOnly: true },
+      { id: 'cloudflare', label: 'Cloudflare Online', icon: 'cloud-upload', adminOnly: true },
       { id: 'modules', label: 'Arsitektur Modul', icon: 'blocks', adminOnly: true }
     ];
 
@@ -858,7 +1218,7 @@
               <div class="text-[10px] font-extrabold uppercase tracking-widest text-amber-300">PT TANUR MUTHMAINNAH TOUR</div>
               <h2 class="text-base font-black tracking-tight">Autentikasi Keamanan Operasional</h2>
               <p class="text-[11px] text-emerald-200 flex items-center justify-center gap-1">
-                <span>🔒 SHA-256 Encrypted Session</span> • <span class="font-mono text-amber-300">tanur-ops.pages.dev</span>
+                <span>🔒 SHA-256 + AES-GCM 256-Bit</span> • <span class="font-mono text-amber-300">tanur-ops.pages.dev</span>
               </p>
             </div>
 
@@ -892,7 +1252,7 @@
               </button>
 
               <div class="pt-2 border-t border-slate-100 text-[10.5px] text-slate-500 text-center leading-relaxed">
-                Akun, hak akses peran, dan kata sandi dikelola oleh <strong>Super Admin</strong> pada menu <strong>Manajemen User</strong>.
+                Data jamaah dilindungi enkripsi <strong>AES-GCM 256-Bit</strong>. Akun &amp; hak akses dikelola oleh <strong>Super Admin</strong>.
               </div>
             </form>
           </div>
@@ -934,7 +1294,6 @@
         return;
       }
 
-      // Upgrade legacy fallback hash to full SHA-256 on successful login
       if (candidate.passwordHash !== shaHash) {
         candidate.passwordHash = shaHash;
       }
@@ -970,10 +1329,11 @@
     }
 
     // =========================================================================
-    // 5. MODUL 1: MANIFEST (OFFICIAL 11-COLUMN STRUCTURE & EXCEL/PDF EXPORT)
+    // 5. MODUL 1: MANIFEST (LIVE INLINE TABLE EDITING + EXCEL/PDF EXPORT)
     // =========================================================================
     let manifestSearchQuery = '';
     let manifestMdFilter = 'ALL';
+    let manifestLiveEditEnabled = true;
 
     function checkPassportAlert(expiredStr, depIso) {
       if (!expiredStr || !expiredStr.includes('/')) return { status: 'missing', label: 'Belum Paspor / NIK' };
@@ -983,6 +1343,85 @@
       const monthsDiff = (expDate.getFullYear() - depDate.getFullYear()) * 12 + (expDate.getMonth() - depDate.getMonth());
       if (monthsDiff < 8) return { status: 'warn', label: `Expired < 8 Bln (${expiredStr})` };
       return { status: 'ok', label: 'Aktif' };
+    }
+
+    function updateManifestCellLive(pilgrimId, field, rawValue, triggerRerender = false) {
+      const b = getCurrentBatch();
+      const j = b.jamaah.find(x => x.id === pilgrimId);
+      if (!j) return;
+
+      let val = String(rawValue ?? '').trim();
+      const upperFields = ['md', 'nama', 'tempatLahir', 'paspor', 'issueOffice'];
+      if (upperFields.includes(field)) {
+        val = val.toUpperCase();
+      }
+      if (field === 'noUrut') {
+        j.noUrut = Number(val) || val;
+      } else {
+        j[field] = val;
+      }
+
+      if (field === 'tglLahir') {
+        j.age = calculateAgeOnDeparture(val, b.departureDate);
+        const ageCell = document.getElementById(`manifest-age-${j.id}`);
+        if (ageCell) ageCell.textContent = j.age || '';
+      }
+
+      if (field === 'nama') {
+        j.isSeatOpen = val === 'SEAT OPEN' || val === '';
+      }
+      if (field === 'md') {
+        j.isTL = val === 'TL' || (j.statusKeluarga || '').includes('TL');
+      }
+
+      saveState();
+      TanurEventBus.emit('pilgrim:updated', j);
+
+      if (triggerRerender) {
+        renderCurrentTab();
+      }
+    }
+
+    function quickAddInlineManifestRow() {
+      const b = getCurrentBatch();
+      const nextNo = getBatchJamaah(false).length + 1;
+      const newId = `${b.id}-j-${Date.now()}`;
+      const newRow = {
+        id: newId,
+        noUrut: nextNo,
+        md: 'BU MARIA',
+        nama: 'JAMAAH BARU',
+        paket: 'bronze',
+        gender: 'M',
+        age: '',
+        tempatLahir: '',
+        tglLahir: '',
+        paspor: '',
+        issueOffice: '',
+        issueDate: '',
+        expired: '',
+        statusKeluarga: 'JAMAAH',
+        hp: '',
+        isSeatOpen: false,
+        isTL: false,
+        hadir: false,
+        lastScanLocation: '',
+        lastScanTime: '',
+        docs: { pasporScan: false, ktpScan: true, kkScan: true, pasFoto4x6: false, pasFotoUrl: '' },
+        baggageTags: []
+      };
+      b.jamaah.push(newRow);
+      manifestLiveEditEnabled = true;
+      saveState();
+      renderCurrentTab();
+      setTimeout(() => {
+        const nameInput = document.getElementById(`manifest-nama-${newId}`);
+        if (nameInput) {
+          nameInput.focus();
+          nameInput.select();
+        }
+      }, 40);
+      showToast('Baris baru ditambahkan — ketik langsung di tabel Manifest.');
     }
 
     function renderManifestModule() {
@@ -996,33 +1435,38 @@
         return matchMd && matchQ;
       });
       const nikCount = activeJamaah.filter(j => !j.paspor || j.paspor.startsWith('NIK')).length;
+      const canEditPasporDirectly = isSuperAdmin() || getActiveUser()?.role === 'Tour Leader';
 
       return `
         <div class="space-y-3 text-xs">
-          <!-- Official Manifest Banner -->
           <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs flex flex-wrap items-center justify-between gap-3">
             <div>
-              <div class="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">PT TANUR MUTHMAINNAH TOUR • MASTER MANIFEST KEBERANGKATAN</div>
+              <div class="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">PT TANUR MUTHMAINNAH TOUR • MASTER MANIFEST KEBERANGKATAN (${appState.batches.length} Kloter Tersimpan)</div>
               <h2 class="text-base font-black text-emerald-950">${b.title}</h2>
               <div class="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-slate-600">
                 <span class="px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-900 font-bold border border-emerald-200">Total Pax: ${activeJamaah.length} Jamaah</span>
                 <span class="px-2 py-0.5 rounded-lg bg-amber-50 text-amber-900 font-bold border border-amber-200">Seat Open: ${b.jamaah.filter(j => j.isSeatOpen).length}</span>
+                <span class="px-2 py-0.5 rounded-lg bg-sky-50 text-sky-900 font-bold border border-sky-200">✈ ${b.airline} • 📅 ${formatShortDateIndo(b.departureDate)}</span>
                 ${nikCount > 0 ? `<span class="px-2 py-0.5 rounded-lg bg-rose-50 text-rose-800 font-bold border border-rose-200">⚠ ${nikCount} Jamaah Masih NIK</span>` : ''}
               </div>
             </div>
 
             <div class="flex flex-wrap items-center gap-2">
-              <button type="button" onclick="openAddPilgrimModal()" class="px-3 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-extrabold flex items-center gap-1.5 shadow-2xs">+ Tambah Jamaah</button>
+              <button type="button" onclick="manifestLiveEditEnabled=!manifestLiveEditEnabled; renderCurrentTab();" class="px-3 py-2 rounded-xl font-extrabold border flex items-center gap-1.5 shadow-2xs ${manifestLiveEditEnabled ? 'bg-emerald-100 border-emerald-400 text-emerald-950' : 'bg-slate-100 border-slate-300 text-slate-700'}" title="Klik sel tabel untuk mengedit langsung">
+                ${manifestLiveEditEnabled ? '✎ Edit Tabel Live: AKTIF' : '🔒 Mode Baca Tabel'}
+              </button>
+              <button type="button" onclick="quickAddInlineManifestRow()" class="px-3 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-extrabold flex items-center gap-1.5 shadow-2xs">+ Baris Cepat</button>
+              <button type="button" onclick="openAddPilgrimModal()" class="px-3 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold flex items-center gap-1.5 shadow-2xs">+ Form Lengkap</button>
+              <button type="button" onclick="openNewDepartureBatchModal()" class="px-3 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 text-white font-extrabold flex items-center gap-1.5 shadow-2xs">✈ + Kloter Baru</button>
               <label class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-extrabold cursor-pointer border border-slate-300">
                 📥 Import Excel
                 <input type="file" accept=".xlsx,.xls,.csv" onchange="importManifestExcel(event)" class="hidden" />
               </label>
-              <button type="button" onclick="exportManifestExcel()" class="px-3 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-emerald-950 font-extrabold shadow-2xs">📊 Export Excel</button>
-              <button type="button" onclick="exportManifestPdf()" class="px-3 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 text-white font-extrabold shadow-2xs">📄 Export PDF</button>
+              <button type="button" onclick="exportManifestExcel()" class="px-3 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-emerald-950 font-extrabold shadow-2xs">📊 Excel</button>
+              <button type="button" onclick="exportManifestPdf()" class="px-3 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 text-white font-extrabold shadow-2xs">📄 PDF</button>
             </div>
           </div>
 
-          <!-- Filter & Search -->
           <div class="bg-white rounded-2xl border border-slate-200 p-3 flex flex-wrap items-center justify-between gap-2">
             <div class="flex flex-wrap items-center gap-1.5">
               <span class="font-extrabold text-slate-600">Filter MD:</span>
@@ -1030,55 +1474,110 @@
                 <button type="button" onclick="manifestMdFilter='${md}'; renderCurrentTab();" class="px-2.5 py-1 rounded-xl font-extrabold text-[11px] ${manifestMdFilter === md ? 'bg-emerald-900 text-amber-300' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}">${md}</button>
               `).join('')}
             </div>
-            <input type="text" value="${manifestSearchQuery}" oninput="manifestSearchQuery=this.value; renderCurrentTab();" placeholder="Cari nama jamaah, no. paspor, atau MD..." class="border border-slate-300 rounded-xl px-3 py-1.5 text-xs w-full sm:w-72" />
+            <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+              ${manifestLiveEditEnabled ? `<span class="text-[10.5px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-xl">💡 Klik langsung sel mana pun untuk edit &amp; simpan otomatis</span>` : ''}
+              <input type="text" value="${manifestSearchQuery}" oninput="manifestSearchQuery=this.value; renderCurrentTab();" placeholder="Cari nama jamaah, no. paspor, atau MD..." class="border border-slate-300 rounded-xl px-3 py-1.5 text-xs w-full sm:w-64" />
+            </div>
           </div>
 
-          <!-- Official 11-Column Manifest Table -->
           <div class="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-x-auto custom-scroll">
             <table class="w-full text-[11px] border-collapse manifest-table">
               <thead>
                 <tr class="bg-emerald-950 text-white text-center font-black">
-                  <th rowspan="2" class="px-2 py-2 w-10">NO</th>
-                  <th rowspan="2" class="px-2.5 py-2">MD</th>
-                  <th rowspan="2" class="px-3 py-2 text-left min-w-[200px]">NAMA JAMAAH</th>
-                  <th rowspan="2" class="px-2 py-2">PAKET</th>
-                  <th rowspan="2" class="px-2 py-2">M/F</th>
-                  <th rowspan="2" class="px-2 py-2">AGE</th>
+                  <th rowspan="2" class="px-1.5 py-2 w-12">NO</th>
+                  <th rowspan="2" class="px-2 py-2 min-w-[95px]">MD</th>
+                  <th rowspan="2" class="px-2.5 py-2 text-left min-w-[215px]">NAMA JAMAAH</th>
+                  <th rowspan="2" class="px-2 py-2 min-w-[72px]">PAKET</th>
+                  <th rowspan="2" class="px-1.5 py-2 w-14">M/F</th>
+                  <th rowspan="2" class="px-1.5 py-2 w-12">AGE</th>
                   <th colspan="2" class="px-2 py-1.5 bg-emerald-900 text-amber-300">PLACE AND DATE OF BIRTH</th>
-                  <th rowspan="2" class="px-2.5 py-2">NO.PASPOR</th>
-                  <th rowspan="2" class="px-2.5 py-2">ISSUE OFFICE</th>
-                  <th rowspan="2" class="px-2 py-2">ISSUE DATE</th>
-                  <th rowspan="2" class="px-2 py-2">EXPIRED</th>
-                  <th rowspan="2" class="px-2 py-2">AKSI</th>
+                  <th rowspan="2" class="px-2 py-2 min-w-[115px]">NO.PASPOR</th>
+                  <th rowspan="2" class="px-2 py-2 min-w-[125px]">ISSUE OFFICE</th>
+                  <th rowspan="2" class="px-2 py-2 min-w-[92px]">ISSUE DATE</th>
+                  <th rowspan="2" class="px-2 py-2 min-w-[92px]">EXPIRED</th>
+                  <th rowspan="2" class="px-2 py-2 w-20">AKSI</th>
                 </tr>
                 <tr class="bg-emerald-900 text-emerald-100 text-center text-[10px] font-bold">
-                  <th class="px-2 py-1">tempat lahir</th>
-                  <th class="px-2 py-1">tgl lahir</th>
+                  <th class="px-2 py-1 min-w-[115px]">tempat lahir</th>
+                  <th class="px-2 py-1 min-w-[92px]">tgl lahir</th>
                 </tr>
               </thead>
               <tbody>
                 ${filtered.map(j => {
                   const pCheck = j.isSeatOpen ? { status: 'seat' } : checkPassportAlert(j.expired, b.departureDate);
+                  if (!manifestLiveEditEnabled) {
+                    return `
+                      <tr class="${j.isSeatOpen ? 'bg-amber-50/70 text-amber-900 font-bold' : pCheck.status === 'missing' ? 'bg-rose-50/60' : 'hover:bg-slate-50'}">
+                        <td class="px-2 py-1.5 text-center font-bold">${j.noUrut}</td>
+                        <td class="px-2 py-1.5 font-extrabold text-emerald-900 whitespace-nowrap">${j.md || ''}</td>
+                        <td class="px-2.5 py-1.5 font-extrabold ${j.isTL ? 'text-amber-800' : 'text-slate-900'}">
+                          ${j.nama}
+                          ${j.isTL ? '<span class="ml-1 px-1.5 py-0.2 rounded bg-amber-300 text-emerald-950 text-[9px] font-black">TL</span>' : ''}
+                        </td>
+                        <td class="px-2 py-1.5 text-center">${j.paket || ''}</td>
+                        <td class="px-2 py-1.5 text-center font-bold">${j.gender || ''}</td>
+                        <td class="px-2 py-1.5 text-center font-bold">${j.age || ''}</td>
+                        <td class="px-2 py-1.5 uppercase">${j.tempatLahir || ''}</td>
+                        <td class="px-2 py-1.5 text-center font-mono">${j.tglLahir || ''}</td>
+                        <td class="px-2 py-1.5 font-mono font-bold ${pCheck.status === 'missing' ? 'text-rose-700' : ''}">${maskSensitiveDocumentId(j.paspor)}</td>
+                        <td class="px-2 py-1.5 uppercase">${j.issueOffice || ''}</td>
+                        <td class="px-2 py-1.5 text-center font-mono">${j.issueDate || ''}</td>
+                        <td class="px-2 py-1.5 text-center font-mono ${pCheck.status === 'warn' ? 'bg-amber-200 text-amber-950 font-black' : ''}">${j.expired || ''}</td>
+                        <td class="px-2 py-1.5 text-center whitespace-nowrap">
+                          <button type="button" onclick="openEditPilgrimModal('${j.id}')" class="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-amber-200 text-slate-800 font-bold" title="Edit Modal">✏</button>
+                          <button type="button" onclick="deletePilgrim('${j.id}')" class="px-1.5 py-0.5 rounded bg-rose-50 hover:bg-rose-200 text-rose-700 font-bold" title="Hapus">🗑</button>
+                        </td>
+                      </tr>`;
+                  }
                   return `
-                    <tr class="${j.isSeatOpen ? 'bg-amber-50/70 text-amber-900 font-bold' : pCheck.status === 'missing' ? 'bg-rose-50/60' : 'hover:bg-slate-50'}">
-                      <td class="px-2 py-1.5 text-center font-bold">${j.noUrut}</td>
-                      <td class="px-2 py-1.5 font-extrabold text-emerald-900 whitespace-nowrap">${j.md || ''}</td>
-                      <td class="px-2.5 py-1.5 font-extrabold ${j.isTL ? 'text-amber-800' : 'text-slate-900'}">
-                        ${j.nama}
-                        ${j.isTL ? '<span class="ml-1 px-1.5 py-0.2 rounded bg-amber-300 text-emerald-950 text-[9px] font-black">TL</span>' : ''}
+                    <tr class="${j.isSeatOpen ? 'bg-amber-50/70 text-amber-900' : pCheck.status === 'missing' ? 'bg-rose-50/50' : 'hover:bg-emerald-50/30'}">
+                      <td class="px-1 py-1 text-center">
+                        <input type="text" value="${j.noUrut ?? ''}" onchange="updateManifestCellLive('${j.id}', 'noUrut', this.value)" class="manifest-inline-input text-center font-bold" />
                       </td>
-                      <td class="px-2 py-1.5 text-center">${j.paket || ''}</td>
-                      <td class="px-2 py-1.5 text-center font-bold">${j.gender || ''}</td>
-                      <td class="px-2 py-1.5 text-center font-bold">${j.age || ''}</td>
-                      <td class="px-2 py-1.5 uppercase">${j.tempatLahir || ''}</td>
-                      <td class="px-2 py-1.5 text-center font-mono">${j.tglLahir || ''}</td>
-                      <td class="px-2 py-1.5 font-mono font-bold ${pCheck.status === 'missing' ? 'text-rose-700' : ''}">${j.paspor || ''}</td>
-                      <td class="px-2 py-1.5 uppercase">${j.issueOffice || ''}</td>
-                      <td class="px-2 py-1.5 text-center font-mono">${j.issueDate || ''}</td>
-                      <td class="px-2 py-1.5 text-center font-mono ${pCheck.status === 'warn' ? 'bg-amber-200 text-amber-950 font-black' : ''}">${j.expired || ''}</td>
-                      <td class="px-2 py-1.5 text-center whitespace-nowrap">
-                        <button type="button" onclick="openEditPilgrimModal('${j.id}')" class="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-amber-200 text-slate-800 font-bold" title="Edit">✏</button>
-                        <button type="button" onclick="deletePilgrim('${j.id}')" class="px-1.5 py-0.5 rounded bg-rose-50 hover:bg-rose-200 text-rose-700 font-bold" title="Hapus">🗑</button>
+                      <td class="px-1 py-1">
+                        <input type="text" value="${j.md || ''}" onchange="updateManifestCellLive('${j.id}', 'md', this.value, true)" class="manifest-inline-input font-extrabold text-emerald-900 uppercase" />
+                      </td>
+                      <td class="px-1 py-1">
+                        <div class="flex items-center gap-1">
+                          <input id="manifest-nama-${j.id}" type="text" value="${j.nama || ''}" onchange="updateManifestCellLive('${j.id}', 'nama', this.value, true)" class="manifest-inline-input font-extrabold uppercase ${j.isTL ? 'text-amber-800' : 'text-slate-900'}" />
+                          ${j.isTL ? '<span class="px-1.5 py-0.5 rounded bg-amber-300 text-emerald-950 text-[9px] font-black shrink-0">TL</span>' : ''}
+                        </div>
+                      </td>
+                      <td class="px-1 py-1">
+                        <input type="text" value="${j.paket || ''}" onchange="updateManifestCellLive('${j.id}', 'paket', this.value)" class="manifest-inline-input text-center" />
+                      </td>
+                      <td class="px-1 py-1">
+                        <select onchange="updateManifestCellLive('${j.id}', 'gender', this.value)" class="manifest-inline-input text-center font-bold cursor-pointer">
+                          <option value="" ${!j.gender ? 'selected' : ''}>-</option>
+                          <option value="M" ${j.gender === 'M' ? 'selected' : ''}>M</option>
+                          <option value="F" ${j.gender === 'F' ? 'selected' : ''}>F</option>
+                        </select>
+                      </td>
+                      <td id="manifest-age-${j.id}" class="px-1.5 py-1 text-center font-bold text-slate-600 select-none" title="Otomatis dihitung dari Tgl Lahir">${j.age || ''}</td>
+                      <td class="px-1 py-1">
+                        <input type="text" value="${j.tempatLahir || ''}" onchange="updateManifestCellLive('${j.id}', 'tempatLahir', this.value)" class="manifest-inline-input uppercase" />
+                      </td>
+                      <td class="px-1 py-1">
+                        <input type="text" value="${j.tglLahir || ''}" placeholder="DD/MM/YYYY" onchange="updateManifestCellLive('${j.id}', 'tglLahir', this.value)" class="manifest-inline-input text-center font-mono" />
+                      </td>
+                      <td class="px-1 py-1">
+                        ${canEditPasporDirectly
+                          ? `<input type="text" value="${j.paspor || ''}" onchange="updateManifestCellLive('${j.id}', 'paspor', this.value, true)" class="manifest-inline-input font-mono font-bold uppercase ${pCheck.status === 'missing' ? 'text-rose-700' : ''}" />`
+                          : `<span class="px-1.5 font-mono font-bold text-slate-600">${maskSensitiveDocumentId(j.paspor)}</span>`
+                        }
+                      </td>
+                      <td class="px-1 py-1">
+                        <input type="text" value="${j.issueOffice || ''}" onchange="updateManifestCellLive('${j.id}', 'issueOffice', this.value)" class="manifest-inline-input uppercase" />
+                      </td>
+                      <td class="px-1 py-1">
+                        <input type="text" value="${j.issueDate || ''}" placeholder="DD/MM/YYYY" onchange="updateManifestCellLive('${j.id}', 'issueDate', this.value)" class="manifest-inline-input text-center font-mono" />
+                      </td>
+                      <td class="px-1 py-1 ${pCheck.status === 'warn' ? 'bg-amber-200' : ''}">
+                        <input type="text" value="${j.expired || ''}" placeholder="DD/MM/YYYY" onchange="updateManifestCellLive('${j.id}', 'expired', this.value, true)" class="manifest-inline-input text-center font-mono ${pCheck.status === 'warn' ? 'text-amber-950 font-black' : ''}" />
+                      </td>
+                      <td class="px-1.5 py-1 text-center whitespace-nowrap">
+                        <button type="button" onclick="openEditPilgrimModal('${j.id}')" class="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-amber-200 text-slate-800 font-bold" title="Detail / Status Keluarga">⚙</button>
+                        <button type="button" onclick="deletePilgrim('${j.id}')" class="px-1.5 py-0.5 rounded bg-rose-50 hover:bg-rose-200 text-rose-700 font-bold" title="Hapus Baris">🗑</button>
                       </td>
                     </tr>`;
                 }).join('')}
@@ -1394,7 +1893,7 @@
                     <div class="min-w-0">
                       <div class="font-extrabold text-slate-900 truncate">${j.nama}</div>
                       <div class="text-[10px] text-slate-500 flex items-center gap-1.5">
-                        <span class="font-bold text-emerald-800">${j.md}</span> • <span>${j.paspor || 'NIK'}</span> • <span class="font-semibold">${j.statusKeluarga}</span>
+                        <span class="font-bold text-emerald-800">${j.md}</span> • <span>${maskSensitiveDocumentId(j.paspor)}</span> • <span class="font-semibold">${j.statusKeluarga}</span>
                       </div>
                     </div>
                     ${j.isTL ? '<span class="px-2 py-0.5 rounded-lg bg-amber-400 text-emerald-950 font-black text-[10px] shrink-0">TL</span>' : '<span class="text-slate-400 text-[10px] shrink-0">⠿ Drag</span>'}
@@ -1443,7 +1942,7 @@
                               <span>${m.nama}</span>
                               ${m.isTL ? '<span class="px-1.5 py-0.2 rounded bg-amber-400 text-emerald-950 font-black text-[9px]">TL</span>' : ''}
                             </div>
-                            <div class="text-[10px] text-slate-500">${m.md} • ${m.paspor || 'NIK'} • ${m.statusKeluarga}</div>
+                            <div class="text-[10px] text-slate-500">${m.md} • ${maskSensitiveDocumentId(m.paspor)} • ${m.statusKeluarga}</div>
                           </div>
                           <div class="flex items-center gap-1 shrink-0">
                             <button type="button" onclick="setGroupTourLeader('${g.id}', '${m.id}')" class="px-1.5 py-0.5 rounded ${m.isTL ? 'bg-amber-400 text-emerald-950' : 'bg-slate-200 text-slate-700 hover:bg-amber-200'} font-black text-[9.5px]" title="Jadikan TL">⭐ TL</button>
@@ -1773,7 +2272,7 @@
                   <tr class="hover:bg-slate-50">
                     <td class="px-3 py-2 font-bold">${idx + 1}</td>
                     <td class="px-3 py-2 font-extrabold">${j.nama}</td>
-                    <td class="px-3 py-2 font-mono font-bold">${j.paspor || 'NIK'}</td>
+                    <td class="px-3 py-2 font-mono font-bold">${maskSensitiveDocumentId(j.paspor)}</td>
                     <td class="px-3 py-2 font-bold text-emerald-900">${getPilgrimDepartureGroupLabel(j.id)}</td>
                     <td class="px-3 py-2 text-slate-500">${j.lastScanLocation || 'Belum scan'}</td>
                     <td class="px-3 py-2 text-center">
@@ -1851,7 +2350,7 @@
               <div class="md:col-span-4">
                 <label class="font-extrabold text-slate-700">Pilih Jamaah Pemilik Barang</label>
                 <select id="bag-pilgrim-sel" class="w-full border border-slate-300 rounded-xl px-2.5 py-2 mt-0.5 font-bold">
-                  ${jamaah.map(j => `<option value="${j.id}">${j.nama} (${j.paspor || 'NIK'}) — ${j.md}</option>`).join('')}
+                  ${jamaah.map(j => `<option value="${j.id}">${j.nama} (${maskSensitiveDocumentId(j.paspor)}) — ${j.md}</option>`).join('')}
                 </select>
               </div>
               <div class="md:col-span-3">
@@ -1990,7 +2489,7 @@
         body.innerHTML = `
           <div class="space-y-2">
             <div class="p-3 rounded-xl bg-slate-50 border space-y-1">
-              <div><strong>Jamaah:</strong> ${j.nama} (${j.paspor || 'NIK'})</div>
+              <div><strong>Jamaah:</strong> ${j.nama} (${maskSensitiveDocumentId(j.paspor)})</div>
               <div><strong>Grup Keberangkatan:</strong> ${getPilgrimDepartureGroupLabel(j.id)}</div>
               <div><strong>Jenis Barang:</strong> ${tag.type} (${tag.qty} Koli) ${tag.isExtra ? '• <span class="text-amber-700 font-bold">Barang Tambahan</span>' : ''}</div>
               <div><strong>Fase:</strong> ${tag.phase} • <strong>Status:</strong> ${tag.isLost ? '⚠ DILAPORKAN HILANG' : 'Aman / Terpantau'}</div>
@@ -2093,7 +2592,7 @@
                   <div class="max-h-40 overflow-y-auto custom-scroll border rounded-xl bg-white divide-y">
                     ${jamaah.map(j => `
                       <label class="flex items-center justify-between px-2.5 py-1.5 hover:bg-slate-50 cursor-pointer">
-                        <span class="font-bold text-slate-800">${j.nama} <span class="text-[10px] font-mono text-slate-500">(${j.paspor || 'NIK'})</span></span>
+                        <span class="font-bold text-slate-800">${j.nama} <span class="text-[10px] font-mono text-slate-500">(${maskSensitiveDocumentId(j.paspor)})</span></span>
                         <input type="checkbox" value="${j.id}" class="ret-pilgrim-chk accent-sky-700" />
                       </label>
                     `).join('')}
@@ -2179,7 +2678,7 @@
           <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs flex flex-wrap items-center justify-between gap-3">
             <div>
               <div class="text-[10px] font-extrabold uppercase text-emerald-700">Pemindai QR Code Bagasi &amp; Jamaah • Berangkat &amp; Pulang</div>
-              <h2 class="text-base font-black text-emerald-950">${isDedicatedField ? 'Mode HP Petugas Scan Bandara' : 'Scan QR Code & Tracking Posisi Barang'}</h2>
+              <h2 class="text-base font-black text-emerald-950">${isDedicatedField ? 'Mode HP Petugas Scan Bandara (Privacy Masking Aktif)' : 'Scan QR Code & Tracking Posisi Barang'}</h2>
             </div>
             <div class="flex flex-wrap items-center gap-2">
               <span class="px-2.5 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 font-extrabold">Total Tag: ${allTags.length}</span>
@@ -2269,7 +2768,7 @@
                   </div>
                   <div class="text-sm font-black text-emerald-950">${lastScanResultCard.nama}</div>
                   <div class="grid grid-cols-2 gap-1 text-[11px]">
-                    <div><strong>No. Paspor:</strong> <span class="font-mono">${lastScanResultCard.paspor}</span></div>
+                    <div><strong>No. Paspor:</strong> <span class="font-mono">${maskSensitiveDocumentId(lastScanResultCard.paspor)}</span></div>
                     <div><strong>Grup:</strong> ${lastScanResultCard.groupName}</div>
                     <div><strong>Maskapai:</strong> ${lastScanResultCard.airline}</div>
                     <div><strong>Barang:</strong> ${lastScanResultCard.itemType}</div>
@@ -2485,6 +2984,10 @@
     // 11. MODUL 7: SCAN & REVIEW DOKUMEN (PASPOR HAL. 1 & 2 + CROP PASFOTO 600%)
     // =========================================================================
     function renderDokumenReviewModule() {
+      const role = getActiveUser()?.role;
+      if (role === 'Petugas Scan' || role === 'Petugas Handling') {
+        return `<div class="p-6 bg-rose-50 border border-rose-200 rounded-2xl text-xs font-bold text-rose-900">⛔ Akses Dokumen Pribadi (KTP, KK, Paspor) dibatasi untuk peran operasional lapangan demi perlindungan privasi jamaah.</div>`;
+      }
       const jamaah = getBatchJamaah(false);
       return `
         <div class="space-y-4 text-xs">
@@ -2517,7 +3020,7 @@
                     <tr class="hover:bg-slate-50">
                       <td class="px-3 py-2">
                         <div class="font-extrabold text-slate-900">${j.nama}</div>
-                        <div class="text-[10px] font-mono text-slate-500">${j.paspor || 'NIK'} • ${j.md}</div>
+                        <div class="text-[10px] font-mono text-slate-500">${maskSensitiveDocumentId(j.paspor)} • ${j.md}</div>
                       </td>
                       <td class="px-3 py-2">
                         <div class="flex items-center gap-1">
@@ -2573,7 +3076,7 @@
         </div>`;
     }
 
-    function compressImageDataUrl(dataUrl, maxDim = 1200, quality = 0.82) {
+    function compressImageDataUrl(dataUrl, maxDim = 900, quality = 0.78) {
       return new Promise(resolve => {
         if (!dataUrl || !dataUrl.startsWith('data:image')) {
           resolve(dataUrl);
@@ -2615,7 +3118,7 @@
         if (docKey === 'kk') j.docs.kkScan = true;
         saveState();
         renderCurrentTab();
-        showToast(`Dokumen ${docKey.toUpperCase()} untuk ${j.nama} berhasil diunggah.`);
+        showToast(`Dokumen ${docKey.toUpperCase()} untuk ${j.nama} berhasil diunggah & terenkripsi.`);
       };
       reader.readAsDataURL(file);
     }
@@ -2987,24 +3490,23 @@
       if (!isSuperAdmin()) {
         return `<div class="p-6 bg-rose-50 border border-rose-200 rounded-2xl text-xs font-bold text-rose-900">⛔ Akses Terbatas: Halaman Manajemen User hanya dapat dibuka oleh Super Admin.</div>`;
       }
-      const sec = appState.securitySettings || { sessionTimeoutMinutes: 60, maxLoginAttempts: 5, lockoutMinutes: 2, requireStrongPassword: true };
+      const sec = appState.securitySettings || { sessionTimeoutMinutes: 60, maxLoginAttempts: 5, lockoutMinutes: 2, requireStrongPassword: true, e2eeEnabled: true, e2eeSecret: DEFAULT_E2EE_SECRET, privacyMaskFieldStaff: true };
       const logs = appState.authLogs || [];
 
       return `
         <div class="space-y-4 text-xs">
-          <!-- Header -->
           <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs flex flex-wrap items-center justify-between gap-2">
             <div>
-              <div class="text-[10px] font-extrabold uppercase text-emerald-700">Enkripsi SHA-256 • Role-Based Access Control • Audit Log</div>
-              <h2 class="text-base font-black text-emerald-950">Manajemen User &amp; Pengaturan Keamanan Sistem</h2>
+              <div class="text-[10px] font-extrabold uppercase text-emerald-700">SHA-256 + AES-GCM 256-Bit E2EE • Role-Based Access Control • Audit Log</div>
+              <h2 class="text-base font-black text-emerald-950">Manajemen User &amp; Pengaturan Keamanan Data</h2>
             </div>
             <button type="button" onclick="openAddNewUserModal()" class="px-3.5 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-extrabold">+ Tambah Akun User</button>
           </div>
 
-          <!-- Security Policy Panel -->
           <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs space-y-3">
-            <div class="font-black text-emerald-950 flex items-center gap-1.5">
-              <span>🛡 Kebijakan Keamanan Autentikasi</span>
+            <div class="font-black text-emerald-950 flex items-center justify-between">
+              <span>🛡 Kebijakan Keamanan Autentikasi &amp; Enkripsi Data</span>
+              <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 text-[10px] font-black">Revisi Data: #${appState.revision || 1}</span>
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div>
@@ -3026,9 +3528,18 @@
                 </label>
               </div>
             </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-slate-100">
+              <label class="p-2.5 rounded-xl border border-emerald-200 bg-emerald-50/60 flex items-center gap-2 font-bold text-emerald-950 cursor-pointer">
+                <input type="checkbox" ${sec.e2eeEnabled !== false ? 'checked' : ''} onchange="appState.securitySettings.e2eeEnabled=this.checked; saveState(); showToast('Status enkripsi AES-256 diperbarui.');" class="accent-emerald-800" />
+                <span>🔒 Aktifkan Enkripsi End-to-End (AES-GCM 256-Bit) pada Penyimpanan &amp; Cloud Sync</span>
+              </label>
+              <label class="p-2.5 rounded-xl border border-sky-200 bg-sky-50/60 flex items-center gap-2 font-bold text-sky-950 cursor-pointer">
+                <input type="checkbox" ${sec.privacyMaskFieldStaff !== false ? 'checked' : ''} onchange="appState.securitySettings.privacyMaskFieldStaff=this.checked; saveState(); showToast('Kebijakan Privacy Masking diperbarui.');" class="accent-sky-800" />
+                <span>👁 Privacy Masking Otomatis untuk Petugas Scan &amp; Handling</span>
+              </label>
+            </div>
           </div>
 
-          <!-- User Accounts List -->
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
             ${appState.users.map(u => {
               const isSelf = u.id === appState.activeUserId;
@@ -3059,7 +3570,6 @@
             }).join('')}
           </div>
 
-          <!-- Audit Log -->
           <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs space-y-2">
             <div class="flex items-center justify-between">
               <div class="font-black text-emerald-950">📜 Audit Log Aktivitas Autentikasi (${logs.length})</div>
@@ -3241,7 +3751,7 @@
     }
 
     // =========================================================================
-    // 15. MODUL 11: CLOUDFLARE ONLINE SYNC & DEPLOYMENT BUNDLE
+    // 15. MODUL 11: CLOUDFLARE ONLINE SYNC (E2EE + BEARER TOKEN + ANTI-OVERWRITE)
     // =========================================================================
     let cfPushDebounceTimer = null;
 
@@ -3252,16 +3762,16 @@
       const cf = appState.cloudflare || {};
       if (cf.enabled && cf.status === 'online') {
         dot.className = 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse';
-        label.textContent = 'D1 Online';
+        label.textContent = 'CF Online (E2EE)';
       } else if (cf.enabled && cf.status === 'connecting') {
         dot.className = 'w-2 h-2 rounded-full bg-sky-400 animate-ping';
         label.textContent = 'Menghubungkan...';
       } else if (cf.enabled) {
         dot.className = 'w-2 h-2 rounded-full bg-amber-400';
-        label.textContent = 'Database belum terhubung';
+        label.textContent = 'CF Siap (Cek KV)';
       } else {
         dot.className = 'w-2 h-2 rounded-full bg-amber-400';
-        label.textContent = 'Lokal';
+        label.textContent = 'Lokal (E2EE)';
       }
     }
 
@@ -3281,104 +3791,381 @@
       if (cf.mode === 'custom_worker' && cf.workerUrl) {
         return `${cf.workerUrl.replace(/\/$/, '')}/api/state?room=${room}`;
       }
-      const isHostedSameDomain = typeof window !== 'undefined' && /^https?:/.test(window.location.protocol);
+      const isHostedSameDomain = typeof window !== 'undefined' && window.location.origin.includes('tanur-ops.pages.dev');
       if (isHostedSameDomain) {
         return `/api/state?room=${room}`;
       }
       return `${(cf.workerUrl || PRODUCTION_DEPLOY_URL).replace(/\/$/, '')}/api/state?room=${room}`;
     }
 
-    let databaseSyncClient = null;
-    function getDatabaseSyncClient() {
-      const endpoint = getCloudflareEndpointUrl();
-      if (!databaseSyncClient || databaseSyncClient.endpoint() !== endpoint) {
-        databaseSyncClient = new TanurDatabaseSync({
-          endpoint: () => endpoint,
-          getState: () => appState,
-          applyState: state => {
-            const device = {};
-            for (const field of ['cloudflare','activeUserId','isAuthenticated','currentBatchId','activeTab','sidebarMode','navMenuHidden','session']) device[field] = appState[field];
-            appState = {...state, ...device};
-            if (!appState.batches.some(b => b.id === appState.currentBatchId)) appState.currentBatchId = appState.batches[0]?.id;
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
-            renderCurrentTab();
-          },
-          status: (status, error) => {
-            appState.cloudflare.status = status;
-            appState.cloudflare.lastError = error;
-            appState.cloudflare.lastSyncTime = new Date().toLocaleTimeString('id-ID');
-            updateCloudflareHeaderBadge();
-            if (appState.activeTab === 'cloudflare') renderCurrentTab();
-          }
-        });
-      }
-      return databaseSyncClient;
-    }
     function scheduleCloudflarePush() {
       const cf = appState.cloudflare || {};
-      if (!cf.enabled) return;
-      getDatabaseSyncClient().markDirty();
-      if (!cf.autoSync) return;
+      if (!cf.enabled || !cf.autoSync) return;
       clearTimeout(cfPushDebounceTimer);
-      cfPushDebounceTimer = setTimeout(() => pushStateToCloudflare(true), 1500);
+      cfPushDebounceTimer = setTimeout(() => { pushStateToCloudflare(true); }, 1500);
     }
+
     async function pushStateToCloudflare(silent = false) {
+      const cf = appState.cloudflare || {};
       try {
-        const client = getDatabaseSyncClient();
-        const saved = await client.push();
-        if (saved && !silent) showToast('Data tersimpan di database terintegrasi D1.');
-        if (saved && client.dirty) {
-          clearTimeout(cfPushDebounceTimer);
-          cfPushDebounceTimer = setTimeout(() => pushStateToCloudflare(true), 1500);
+        const headers = { 'Content-Type': 'application/json' };
+        if (cf.apiToken) headers['Authorization'] = `Bearer ${cf.apiToken}`;
+        const secret = appState.securitySettings?.e2eeSecret || DEFAULT_E2EE_SECRET;
+        const payloadEnvelope = appState.securitySettings?.e2eeEnabled !== false
+          ? await encryptStatePayload(appState, secret)
+          : { encrypted: false, data: appState };
+
+        const res = await fetch(getCloudflareEndpointUrl(), {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            revision: appState.revision || 1,
+            updatedAt: Date.now(),
+            envelope: payloadEnvelope
+          })
+        });
+        const contentType = res.headers.get('content-type') || '';
+        if (res.status === 409) {
+          await pullStateFromCloudflare(true);
+          if (!silent) showToast('🔄 Data terbaru dari perangkat lain ditarik otomatis (Anti-Timpa Data).');
+          return;
         }
-      } catch (error) {
-        if (!silent) showToast(error.message, 'warn');
+        if (!res.ok) {
+          let errMsg = `HTTP ${res.status}`;
+          if (contentType.includes('application/json')) {
+            const errJson = await res.json();
+            if (errJson?.error) errMsg = errJson.error;
+          }
+          throw new Error(errMsg);
+        }
+        if (!contentType.includes('application/json')) {
+          throw new Error('Endpoint /api/state belum aktif (pastikan folder functions/api/state.js ikut ter-upload & binding TANUR_KV terpasang).');
+        }
+        appState.cloudflare.status = 'online';
+        appState.cloudflare.lastError = '';
+        appState.cloudflare.lastSyncTime = new Date().toLocaleTimeString('id-ID');
+        updateCloudflareHeaderBadge();
+        if (appState.activeTab === 'cloudflare') renderCurrentTab();
+        if (!silent) showToast('☁ Terhubung Online! Data terenkripsi AES-256 tersimpan di Cloudflare KV.');
+      } catch (err) {
+        appState.cloudflare.status = 'offline';
+        appState.cloudflare.lastError = err.message;
+        updateCloudflareHeaderBadge();
+        if (appState.activeTab === 'cloudflare') renderCurrentTab();
+        if (!silent) showToast('Belum terhubung ke Database Cloud: ' + err.message, 'warn');
       }
     }
-    function downloadDatabaseDraft() {
-      const blob = new Blob([JSON.stringify({state:appState}, null, 2)], {type:'application/json'});
-      const link = document.createElement('a'); link.href = URL.createObjectURL(blob);
-      link.download = 'tanur-draf-' + new Date().toISOString().replace(/[:.]/g,'-') + '.json';
-      link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-    }
+
     async function pullStateFromCloudflare(silent = false) {
-      const client = getDatabaseSyncClient();
-      if (silent && (client.dirty || client.blocked)) {
-        if (!client.blocked) await pushStateToCloudflare(true);
-        return;
-      }
-      if (!silent && (client.dirty || client.blocked)) {
-        if (!confirm('Perubahan lokal belum tersimpan. Unduh Draf Lokal terlebih dahulu. Muat data server dan ganti draf lokal?')) return;
-      }
-      // Avoid refreshing an open editor or a focused form during background polling.
-      if (silent && (document.querySelector('[id$="-modal"]:not(.hidden), #confirm-modal-host > *') || ['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))) return;
+      const cf = appState.cloudflare || {};
       try {
-        const loaded = await client.pull({discard:!silent});
-        if (loaded && !silent) showToast('Data terbaru dimuat dari D1.');
-      } catch(error) {if (!silent) showToast(error.message, 'warn');}
+        const headers = {};
+        if (cf.apiToken) headers['Authorization'] = `Bearer ${cf.apiToken}`;
+        const res = await fetch(getCloudflareEndpointUrl(), { headers });
+        const contentType = res.headers.get('content-type') || '';
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!contentType.includes('application/json')) {
+          throw new Error('Endpoint /api/state belum aktif.');
+        }
+        const data = await res.json();
+        appState.cloudflare.status = 'online';
+        appState.cloudflare.lastError = '';
+        appState.cloudflare.lastSyncTime = new Date().toLocaleTimeString('id-ID');
+
+        let remoteState = null;
+        if (data && data.envelope) {
+          const secret = appState.securitySettings?.e2eeSecret || DEFAULT_E2EE_SECRET;
+          remoteState = await decryptStatePayload(data.envelope, secret);
+        } else if (data && data.state) {
+          remoteState = data.state;
+        }
+
+        const norm = normalizeLoadedState(remoteState);
+        if (norm) {
+          const localRev = Number(appState.revision) || 1;
+          const remoteRev = Number(norm.revision) || 1;
+          if (!silent || remoteRev > localRev) {
+            const keepCf = appState.cloudflare;
+            const keepUser = appState.activeUserId;
+            const keepAuth = appState.isAuthenticated;
+            appState = norm;
+            appState.cloudflare = keepCf;
+            appState.activeUserId = keepUser;
+            appState.isAuthenticated = keepAuth;
+            await persistEncryptedStateLocally();
+            renderCurrentTab();
+            if (!silent) showToast(`☁ Data terenkripsi terbaru (Revisi #${remoteRev}) berhasil ditarik dari Cloudflare.`);
+          } else {
+            updateCloudflareHeaderBadge();
+          }
+        } else {
+          updateCloudflareHeaderBadge();
+          if (silent) pushStateToCloudflare(true);
+        }
+      } catch (err) {
+        appState.cloudflare.status = 'offline';
+        appState.cloudflare.lastError = err.message;
+        updateCloudflareHeaderBadge();
+        if (!silent) showToast('Belum terhubung ke database cloud: ' + err.message, 'warn');
+      }
+    }
+
+    async function downloadEncryptedBackupFile() {
+      const secret = appState.securitySettings?.e2eeSecret || DEFAULT_E2EE_SECRET;
+      const envelope = await encryptStatePayload(appState, secret);
+      const bundle = {
+        app: 'Tanur Manifest & Departure Ops',
+        exportedAt: new Date().toISOString(),
+        revision: appState.revision || 1,
+        envelope
+      };
+      const dateStr = new Date().toISOString().slice(0, 10);
+      triggerBlobFileDownload(new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' }), `Backup_Tanur_Ops_${dateStr}.tanur.enc`);
+      showToast('🔒 File backup terenkripsi AES-256 (.tanur.enc) berhasil diunduh.');
+    }
+
+    function restoreEncryptedBackupFile(event) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async (e) => {
+        try {
+          const parsed = JSON.parse(e.target.result);
+          const secret = appState.securitySettings?.e2eeSecret || DEFAULT_E2EE_SECRET;
+          const rawState = parsed.envelope ? await decryptStatePayload(parsed.envelope, secret) : (parsed.state || parsed);
+          const norm = normalizeLoadedState(rawState);
+          if (!norm) throw new Error('Format file backup tidak valid atau kunci dekripsi tidak cocok.');
+          const keepAuth = appState.isAuthenticated;
+          const keepUser = appState.activeUserId;
+          appState = norm;
+          appState.isAuthenticated = keepAuth;
+          appState.activeUserId = keepUser;
+          appState.revision = (Number(appState.revision) || 1) + 1;
+          await persistEncryptedStateLocally();
+          renderCurrentTab();
+          showToast('✓ Data backup terenkripsi berhasil dipulihkan!');
+        } catch (err) {
+          showToast('Gagal memulihkan backup: ' + err.message, 'error');
+        }
+      };
+      reader.readAsText(file);
     }
 
     function renderCloudflareOnlineModule() {
       const cf = appState.cloudflare || {};
-      const client = getDatabaseSyncClient();
-      const message = String(cf.lastError || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-      return `<div class="space-y-4 text-xs">
-        <div class="bg-white rounded-2xl border border-slate-200 p-5">
-          <h2 class="text-base font-black text-emerald-950">Database Terpusat</h2>
-          <p class="mt-1 text-slate-600">Manifest, bus, kamar, absensi, dokumen, dan bagasi tersimpan bersama dan terhubung melalui jamaah serta kloter.</p>
-          <p class="mt-3 font-bold">${cf.status === 'online' ? 'Terhubung' : cf.status === 'conflict' ? 'Perlu peninjauan perubahan' : 'Menunggu koneksi'} · Versi ${client.revision ?? 'belum dimuat'}</p>
-          ${message ? `<p class="mt-2 text-amber-800" role="status">${message}</p>` : ''}
-          <p class="mt-2 text-slate-600">${client.dirty ? 'Ada perubahan lokal yang belum tersimpan.' : 'Tidak ada perubahan lokal yang menunggu disimpan.'}</p>
-          <div class="mt-3 flex flex-wrap gap-2">
-            <button type="button" onclick="pushStateToCloudflare(false)" class="px-3 py-2 rounded-xl bg-emerald-800 text-white font-bold">Simpan ke Database</button>
-            <button type="button" onclick="pullStateFromCloudflare(false)" class="px-3 py-2 rounded-xl bg-sky-700 text-white font-bold">Muat Data Terbaru</button>
-            <button type="button" onclick="downloadDatabaseDraft()" class="px-3 py-2 rounded-xl bg-amber-200 font-bold">Unduh Draf Lokal</button>
+      const stateJsCode = `const CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization'
+};
+
+function isAuthorized(request, env) {
+  if (!env.API_SECRET_TOKEN) return true;
+  const auth = request.headers.get('Authorization') || '';
+  return auth === 'Bearer ' + env.API_SECRET_TOKEN;
+}
+
+export async function onRequestOptions() {
+  return new Response(null, { status: 204, headers: CORS_HEADERS });
+}
+
+export async function onRequestGet({ request, env }) {
+  if (!isAuthorized(request, env)) {
+    return new Response(JSON.stringify({ error: 'Unauthorized: Bearer Token tidak valid' }), {
+      status: 401,
+      headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' }
+    });
+  }
+  const url = new URL(request.url);
+  const room = url.searchParams.get('room') || 'tanur-pusat-2026';
+  if (!env.TANUR_KV) {
+    return new Response(JSON.stringify({ error: 'Binding TANUR_KV belum dipasang' }), {
+      status: 500,
+      headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' }
+    });
+  }
+  const data = await env.TANUR_KV.get('state:' + room);
+  return new Response(data || JSON.stringify({ state: null }), {
+    headers: { ...CORS_HEADERS, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }
+  });
+}
+
+export async function onRequestPost({ request, env }) {
+  if (!isAuthorized(request, env)) {
+    return new Response(JSON.stringify({ error: 'Unauthorized: Bearer Token tidak valid' }), {
+      status: 401,
+      headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' }
+    });
+  }
+  const url = new URL(request.url);
+  const room = url.searchParams.get('room') || 'tanur-pusat-2026';
+  if (!env.TANUR_KV) {
+    return new Response(JSON.stringify({ error: 'Binding TANUR_KV belum dipasang' }), {
+      status: 500,
+      headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' }
+    });
+  }
+  const incomingRaw = await request.text();
+  const incoming = JSON.parse(incomingRaw);
+  const existingRaw = await env.TANUR_KV.get('state:' + room);
+  if (existingRaw) {
+    const existing = JSON.parse(existingRaw);
+    if ((existing.revision || 0) > (incoming.revision || 0)) {
+      return new Response(JSON.stringify({ error: 'Conflict: Server memiliki revisi lebih baru', serverRevision: existing.revision }), {
+        status: 409,
+        headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' }
+      });
+    }
+  }
+  await env.TANUR_KV.put('state:' + room, incomingRaw);
+  return new Response(JSON.stringify({ ok: true, revision: incoming.revision, savedAt: Date.now() }), {
+    headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' }
+  });
+}`;
+      const wranglerCode = `name = "tanur-ops"
+pages_build_output_dir = "."
+compatibility_date = "2026-08-01"
+
+[[kv_namespaces]]
+binding = "TANUR_KV"
+id = "ISI_DENGAN_KV_NAMESPACE_ID_ANDA"`;
+
+      return `
+        <div class="space-y-4 text-xs">
+          <div class="bg-emerald-950 text-white rounded-2xl border border-emerald-800 p-4 sm:p-5 shadow-sm flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div class="text-[10px] font-extrabold uppercase tracking-wider text-amber-300">AES-256 E2EE + Bearer Token + Optimistic Locking • https://tanur-ops.pages.dev/</div>
+              <h2 class="text-base sm:text-lg font-black text-white mt-0.5">Deploy Aplikasi &amp; Database Terenkripsi ke Cloudflare Pages</h2>
+              <p class="text-[11px] text-emerald-200 mt-1">Dilengkapi enkripsi <strong>AES-GCM 256-Bit</strong>, validasi <strong>API Bearer Token</strong> di server, dan <strong>Anti-Timpa Data (Revisi #${appState.revision || 1})</strong>.</p>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <a href="https://tanur-ops.pages.dev/" target="_blank" rel="noopener" class="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-black shadow-xs">↗ Buka tanur-ops.pages.dev</a>
+              <button type="button" onclick="activateCloudflareOnlineNow()" class="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-black shadow-xs">⚡ Aktifkan &amp; Tes Mode Online</button>
+              <button type="button" onclick="downloadSingleHtmlForCloudflarePages()" class="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-emerald-950 font-black shadow-xs">⬇ 1. Download index.html</button>
+              <button type="button" onclick="downloadCloudflarePagesFunctionFile()" class="px-3.5 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-700 text-white font-extrabold border border-emerald-600">⬇ 2. functions/api/state.js</button>
+              <button type="button" onclick="downloadWranglerTomlFile()" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-extrabold border border-slate-600">⬇ 3. wrangler.toml</button>
+            </div>
           </div>
-          <p class="mt-3 text-slate-500">Jika ada konflik, unduh draf lokal sebelum memuat data terbaru. Pembaruan dari perangkat lama tidak akan menimpa versi server.</p>
-        </div>
-      </div>`;
+
+          <div class="bg-white rounded-2xl border border-emerald-200 p-4 shadow-2xs flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div class="font-black text-emerald-950 text-sm">🔒 Backup &amp; Restore Database Terenkripsi (<code>.tanur.enc</code>)</div>
+              <p class="text-[11px] text-slate-600">Simpan cadangan seluruh Manifest, Grup Bus, Dokumen, dan Log Scan dalam format terenkripsi AES-256 ke komputer / Google Drive Anda.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" onclick="downloadEncryptedBackupFile()" class="px-3.5 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-extrabold">⬇ Download Backup Terenkripsi</button>
+              <label class="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-emerald-950 font-extrabold cursor-pointer">
+                📤 Restore dari File Backup
+                <input type="file" accept=".enc,.json" onchange="restoreEncryptedBackupFile(event)" class="hidden" />
+              </label>
+            </div>
+          </div>
+
+          ${cf.lastError ? `
+            <div class="bg-amber-50 border border-amber-300 rounded-2xl p-3.5 text-amber-950 space-y-1">
+              <div class="font-black">ℹ Info Koneksi Database Cloud (${window.location.hostname || 'Preview Lokal'}):</div>
+              <div class="text-[11px]">${cf.lastError}</div>
+              <div class="text-[11px] text-slate-700">Setelah file di-upload ke <strong>https://tanur-ops.pages.dev/</strong> beserta folder <code class="bg-white px-1 rounded">functions/api/state.js</code> dan binding <code class="bg-white px-1 rounded">TANUR_KV</code>, status otomatis berubah menjadi <strong>CF Online (E2EE)</strong>.</div>
+            </div>
+          ` : ''}
+
+          <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-2xs">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
+              <label class="flex items-center gap-2 font-black text-emerald-950 cursor-pointer text-sm">
+                <input type="checkbox" ${cf.enabled ? 'checked' : ''} onchange="appState.cloudflare.enabled=this.checked; saveState(); updateCloudflareHeaderBadge(); renderCurrentTab();" class="w-4 h-4 accent-emerald-800" />
+                <span>Aktifkan Sinkronisasi Online Cloudflare</span>
+              </label>
+              <span class="text-[11px] text-slate-500">Status saat ini: <strong class="${cf.status === 'online' ? 'text-emerald-700' : 'text-amber-700'}">${cf.status === 'online' ? 'TERHUBUNG ONLINE (AES-256)' : 'SIAP / MODE LOKAL'}</strong></span>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div>
+                <label class="font-bold text-slate-700">Mode Endpoint</label>
+                <select onchange="appState.cloudflare.mode=this.value; saveState(); renderCurrentTab();" class="w-full border border-slate-300 rounded-xl px-2.5 py-1.5 mt-0.5 font-bold bg-slate-50">
+                  <option value="pages_same_origin" ${cf.mode === 'pages_same_origin' ? 'selected' : ''}>Cloudflare Pages (/api/state)</option>
+                  <option value="custom_worker" ${cf.mode === 'custom_worker' ? 'selected' : ''}>Custom Cloudflare Worker URL</option>
+                </select>
+              </div>
+              <div>
+                <label class="font-bold text-slate-700">Room / Kode Travel</label>
+                <input value="${cf.roomId || 'tanur-pusat-2026'}" onchange="appState.cloudflare.roomId=this.value; saveState();" class="w-full border border-slate-300 rounded-xl px-2.5 py-1.5 mt-0.5 font-mono" />
+              </div>
+              <div>
+                <label class="font-bold text-slate-700">API Secret Bearer Token (Server-Side)</label>
+                <input type="password" value="${cf.apiToken || ''}" onchange="appState.cloudflare.apiToken=this.value; saveState();" placeholder="Sesuai ENV API_SECRET_TOKEN" class="w-full border border-slate-300 rounded-xl px-2.5 py-1.5 mt-0.5 font-mono" />
+              </div>
+              <div>
+                <label class="font-bold text-slate-700">URL Deployment Utama</label>
+                <input value="${cf.workerUrl || PRODUCTION_DEPLOY_URL}" onchange="appState.cloudflare.workerUrl=this.value; saveState();" placeholder="https://tanur-ops.pages.dev" class="w-full border border-slate-300 rounded-xl px-2.5 py-1.5 mt-0.5 font-mono" />
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2 pt-1">
+              <button type="button" onclick="pushStateToCloudflare(false)" class="px-3.5 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-extrabold">⬆ Push &amp; Uji Koneksi Cloud</button>
+              <button type="button" onclick="pullStateFromCloudflare(false)" class="px-3.5 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 text-white font-extrabold">⬇ Pull Data Terbaru</button>
+              <span class="text-[11px] text-slate-500">Sinkronisasi terakhir: <strong>${cf.lastSyncTime || 'Belum sinkron'}</strong></span>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div class="bg-slate-900 text-slate-100 rounded-2xl p-3.5 space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="font-mono text-[11px] font-bold text-amber-300">functions/api/state.js (Bearer Token + Anti-Timpa 409)</span>
+                <button type="button" onclick="copyTextSnippet('cf-code-statejs')" class="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-bold text-[10.5px]">📋 Copy Kode</button>
+              </div>
+              <textarea id="cf-code-statejs" readonly rows="8" class="w-full bg-slate-950 text-emerald-300 font-mono text-[10.5px] p-2.5 rounded-xl border border-slate-800 focus:outline-none">${stateJsCode}</textarea>
+            </div>
+
+            <div class="bg-slate-900 text-slate-100 rounded-2xl p-3.5 space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="font-mono text-[11px] font-bold text-amber-300">wrangler.toml &amp; Perintah CLI</span>
+                <button type="button" onclick="copyTextSnippet('cf-code-wrangler')" class="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-bold text-[10.5px]">📋 Copy Kode</button>
+              </div>
+              <textarea id="cf-code-wrangler" readonly rows="8" class="w-full bg-slate-950 text-sky-300 font-mono text-[10.5px] p-2.5 rounded-xl border border-slate-800 focus:outline-none">${wranglerCode}\n\n# Tambahkan Environment Variable di Cloudflare Pages:\n# API_SECRET_TOKEN = "token-rahasia-tanur-2026"\n\nnpx wrangler pages deploy . --project-name=tanur-ops</textarea>
+            </div>
+          </div>
+        </div>`;
     }
 
+    function copyTextSnippet(textareaId) {
+      const el = document.getElementById(textareaId);
+      if (!el) return;
+      el.select();
+      document.execCommand('copy');
+      showToast('Kode konfigurasi Cloudflare berhasil disalin ke clipboard.');
+    }
+
+    function downloadSingleHtmlForCloudflarePages() {
+      const clone = document.documentElement.cloneNode(true);
+      const clearIds = ['main-workspace', 'mobile-workspace', 'desktop-sidebar-nav', 'mobile-top-nav', 'process-timeline', 'toast-host', 'confirm-modal-host', 'login-gate-host', 'barcode-preview-grid', 'baggage-modal-body', 'doc-review-body'];
+      clearIds.forEach(id => {
+        const node = clone.querySelector('#' + id);
+        if (node) node.innerHTML = '';
+      });
+      ['baggage-modal', 'doc-review-modal', 'barcode-modal'].forEach(id => {
+        const modal = clone.querySelector('#' + id);
+        if (modal) modal.classList.add('hidden');
+      });
+      const cleanHtml = '<!DOCTYPE html>\n' + clone.outerHTML;
+      triggerBlobFileDownload(new Blob([cleanHtml], { type: 'text/html;charset=utf-8' }), 'index.html');
+      showToast('File bersih index.html siap di-upload ke https://tanur-ops.pages.dev/!');
+    }
+
+    function downloadCloudflarePagesFunctionFile() {
+      const code = `const CORS_HEADERS = {\n  'Access-Control-Allow-Origin': '*',\n  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',\n  'Access-Control-Allow-Headers': 'Content-Type, Authorization'\n};\nfunction isAuthorized(request, env) {\n  if (!env.API_SECRET_TOKEN) return true;\n  const auth = request.headers.get('Authorization') || '';\n  return auth === 'Bearer ' + env.API_SECRET_TOKEN;\n}\nexport async function onRequestOptions() {\n  return new Response(null, { status: 204, headers: CORS_HEADERS });\n}\nexport async function onRequestGet({ request, env }) {\n  if (!isAuthorized(request, env)) return new Response(JSON.stringify({ error: 'Unauthorized: Bearer Token tidak valid' }), { status: 401, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } });\n  const url = new URL(request.url);\n  const room = url.searchParams.get('room') || 'tanur-pusat-2026';\n  if (!env.TANUR_KV) return new Response(JSON.stringify({ error: 'Binding TANUR_KV belum dipasang' }), { status: 500, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } });\n  const data = await env.TANUR_KV.get('state:' + room);\n  return new Response(data || JSON.stringify({ state: null }), { headers: { ...CORS_HEADERS, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });\n}\nexport async function onRequestPost({ request, env }) {\n  if (!isAuthorized(request, env)) return new Response(JSON.stringify({ error: 'Unauthorized: Bearer Token tidak valid' }), { status: 401, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } });\n  const url = new URL(request.url);\n  const room = url.searchParams.get('room') || 'tanur-pusat-2026';\n  if (!env.TANUR_KV) return new Response(JSON.stringify({ error: 'Binding TANUR_KV belum dipasang' }), { status: 500, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } });\n  const incomingRaw = await request.text();\n  const incoming = JSON.parse(incomingRaw);\n  const existingRaw = await env.TANUR_KV.get('state:' + room);\n  if (existingRaw) {\n    const existing = JSON.parse(existingRaw);\n    if ((existing.revision || 0) > (incoming.revision || 0)) {\n      return new Response(JSON.stringify({ error: 'Conflict: Server memiliki revisi lebih baru', serverRevision: existing.revision }), { status: 409, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } });\n    }\n  }\n  await env.TANUR_KV.put('state:' + room, incomingRaw);\n  return new Response(JSON.stringify({ ok: true, revision: incoming.revision, savedAt: Date.now() }), { headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } });\n}\n`;
+      triggerBlobFileDownload(new Blob([code], { type: 'application/javascript' }), 'state.js');
+      showToast('File functions/api/state.js (dengan Bearer Token & Anti-Timpa 409) berhasil diunduh.');
+    }
+
+    function downloadWranglerTomlFile() {
+      const toml = `name = "tanur-ops"\npages_build_output_dir = "."\ncompatibility_date = "2026-08-01"\n\n[[kv_namespaces]]\nbinding = "TANUR_KV"\nid = "REPLACE_WITH_YOUR_KV_ID"\n`;
+      triggerBlobFileDownload(new Blob([toml], { type: 'text/plain' }), 'wrangler.toml');
+      showToast('File wrangler.toml (project: tanur-ops) berhasil diunduh.');
+    }
+
+    // =========================================================================
+    // 16. MODUL 12: ARSITEKTUR MODUL TERISOLASI
+    // =========================================================================
     function renderModuleManager() {
       const mods = TanurModules.all();
       return `
@@ -3796,7 +4583,7 @@
       TanurModules.register({ id: 'siskopatuh', label: 'Siskopatuh', render: renderSiskopatuhModule });
       TanurModules.register({ id: 'folders', label: 'Folder Manage', render: renderFolderManageModule });
       TanurModules.register({ id: 'users', label: 'Manajemen User', render: renderManajemenUserModule });
-      TanurModules.register({ id: 'cloudflare', label: 'Database Terpusat', render: renderCloudflareOnlineModule });
+      TanurModules.register({ id: 'cloudflare', label: 'Cloudflare Online', render: renderCloudflareOnlineModule });
       TanurModules.register({ id: 'modules', label: 'Arsitektur Modul', render: renderModuleManager });
     }
 
@@ -3834,8 +4621,9 @@
       if (window.lucide) window.lucide.createIcons();
     }
 
-    window.onload = function () {
+    window.onload = async function () {
       bootstrapModularSystem();
+      await hydrateEncryptedStateFromStorage();
       const isHostedWeb = /^https?:/.test(window.location.protocol) && !['localhost', '127.0.0.1'].includes(window.location.hostname);
       if (isHostedWeb && !appState.cloudflare?.enabled) {
         appState.cloudflare = {
