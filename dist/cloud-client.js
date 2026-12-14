@@ -19,7 +19,7 @@ class TanurCloud {
   }catch(e){if(e.status===401){this.user=null;this.setIdentity(null,[]);}this.notice('error',e.message);return false;}finally{this.busy=false;}
  }
  async save(){if(this.busy||this.blocked||!this.user||!this.dirty)return false;if(this.revision===null){this.notice('error','Muat versi database sebelum menyimpan.');return false;}
-  this.busy=true;this.pending ||= {state:this.shared(this.getState()),baseRevision:this.revision,mutationId:crypto.randomUUID(),generation:this.generation};const pending=this.pending;
+  this.busy=true;this.pending ||= {state:this.shared(this.getState()),events:JSON.parse(JSON.stringify((this.getState().auditLogs||[]).filter(e=>/^aud-[0-9]+-[a-z0-9]+$/.test(e.id)).slice(0,5))),baseRevision:this.revision,mutationId:crypto.randomUUID(),generation:this.generation};const pending=this.pending;
   try{const {generation,...body}=pending;const data=await this.request('/api/state',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});this.revision=data.revision;this.baseline=JSON.stringify(pending.state);this.pending=null;this.dirty=JSON.stringify(this.shared(this.getState()))!==this.baseline;this.remember();this.notice(this.dirty?'pending':'saved',this.dirty?'Menyimpan perubahan berikutnya…':`Tersimpan di Cloudflare D1 · Versi ${data.revision}`);if(this.dirty)this.timer=setTimeout(()=>this.save(),100);return true;
   }catch(e){if([409,428].includes(e.status)){this.blocked=true;this.notice('conflict',e.message);}else if(e.status===401){this.user=null;this.setIdentity(null,[]);this.notice('error',e.message);}else {this.notice('error',e.message);if(!e.status||e.status>=500)this.timer=setTimeout(()=>this.save(),10000);}this.remember();return false;}finally{this.busy=false;}
  }

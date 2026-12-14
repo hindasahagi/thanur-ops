@@ -37,3 +37,4 @@ test('cross-origin writes and overly large payloads are rejected',async()=>{
  assert.equal((await onRequestPost({request,env:{DB:db}})).status,403);
  const big=new Request('https://example.test/api/state',{method:'POST',headers:{Cookie:'tanur_session='+token,'Content-Type':'application/json','Content-Length':'5000000'},body:'{}'});assert.equal((await onRequestPost({request:big,env:{DB:db}})).status,413);
 });
+test('UI audit details persist but actor identity is always determined by server',async()=>{const db=await setup();await saveState(db,fixture(),0,crypto.randomUUID(),admin,[{id:'aud-123-abc',actor:'forged actor',module:'Manifest',detail:'Tambah jamaah test'}]);const event=db.sql.prepare("SELECT * FROM ops_events WHERE id='ui:admin:aud-123-abc'").get();assert.equal(event.detail,'Tambah jamaah test');assert.equal(event.actor_label,'Admin Test (Super Admin)');});

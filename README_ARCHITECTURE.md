@@ -47,7 +47,7 @@ Migrasi `0002_cloud_persistence.sql` menambah tabel berawalan `ops_` tanpa mengh
 
 Snapshot lengkap termasuk dokumen/base64 dan semua atribut tambahan disimpan sebagai potongan teks Unicode-safe dalam `ops_chunks`. Tabel relasional adalah proyeksi yang dibangun dalam transaksi yang sama, dengan foreign key dan larangan jamaah ganda pada bus/hotel. Membaca state memakai snapshot dari revisi yang sama. Ini menjaga kompatibilitas UI monolitik; bukan CRUD per entitas. Revisi unik menolak penulisan bersamaan dari versi lama (409), dan mutation ID mencegah simpan ganda setelah respons jaringan hilang.
 
-API memeriksa sesi dan izin perubahan modul berdasarkan akun server. Pengaturan dan inisialisasi data hanya untuk Super Admin. Pilihan tab, kloter aktif, sidebar, status login, dan password tidak diperlakukan sebagai data operasional bersama. Audit browser lama tidak dipakai sebagai identitas terpercaya.
+API memeriksa sesi dan izin perubahan modul berdasarkan akun server. Pengaturan dan inisialisasi data hanya untuk Super Admin. Pilihan tab, kloter aktif, sidebar, status login, dan password tidak diperlakukan sebagai data operasional bersama. Audit browser lama tidak dipakai sebagai identitas terpercaya. Rincian tindakan baru dari UI dipertahankan sebagai laporan UI dengan identitas dan waktu yang ditetapkan server; peristiwa transaksi server tetap dicatat terpisah.
 
 ## Backup, migrasi, dan data lokal
 
